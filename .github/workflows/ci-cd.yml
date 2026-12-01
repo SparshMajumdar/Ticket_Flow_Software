@@ -110,10 +110,12 @@ jobs:
 
       - name: Test container startup & HTTP response
         run: |
+          set -e
           docker run -d --name supportflow-test -p 8080:80 supportflow-ticket-system:latest
           sleep 3
           curl -f http://localhost:8080/index.html
           docker stop supportflow-test
+          docker rm supportflow-test
 
 
   # =========================================================================
@@ -251,18 +253,41 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - name: Deploy SupportFlow using Docker Compose
+
+      # ---------------------------------------------------------------------
+      # STEP 1: Pull the latest image
+      # ---------------------------------------------------------------------
+      - name: Pull latest Docker image
         run: |
           set -e
-
           cd /opt/supportflow
 
           echo "Pulling latest SupportFlow image..."
           docker compose pull
 
-          echo "Recreating SupportFlow container..."
+      # ---------------------------------------------------------------------
+      # STEP 2: Remove the old container
+      # ---------------------------------------------------------------------
+      - name: Remove existing SupportFlow container
+        run: |
+          echo "Removing old SupportFlow container if it exists..."
+
+          docker rm -f supportflow-ticket-flow-web || true
+
+      # ---------------------------------------------------------------------
+      # STEP 3: Start the new container
+      # ---------------------------------------------------------------------
+      - name: Deploy updated SupportFlow container
+        run: |
+          set -e
+          cd /opt/supportflow
+
+          echo "Starting updated SupportFlow container..."
           docker compose up -d --remove-orphans
 
+      # ---------------------------------------------------------------------
+      # STEP 4: Verify deployment health
+      # ---------------------------------------------------------------------
       - name: Verify deployment health
         run: |
           set -e
@@ -272,6 +297,7 @@ jobs:
           echo "Waiting for SupportFlow health check..."
 
           for i in {1..12}; do
+
             STATUS=$(docker inspect --format='{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo "starting")
 
             echo "Health status: $STATUS"
@@ -293,3 +319,13 @@ jobs:
           echo "Health check timed out."
           docker logs --tail=50 "$CONTAINER"
           exit 1
+
+      # ---------------------------------------------------------------------
+      # STEP 5: Deployment summary
+      # ---------------------------------------------------------------------
+      - name: Deployment summary
+        run: |
+          echo "### Oracle Linux Deployment Successful!" >> $GITHUB_STEP_SUMMARY
+          echo "- Container: supportflow-ticket-flow-web" >> $GITHUB_STEP_SUMMARY
+          echo "- Image: ghcr.io/sparshmajumdar/ticket-flow-system:latest" >> $GITHUB_STEP_SUMMARY
+          echo "- Deployment: Docker Compose" >> $GITHUB_STEP_SUMMARY
