@@ -9,9 +9,11 @@ on:
       - "feat/**"
       - "fix/**"
       - "hotfix/**"
+
   pull_request:
     branches:
       - main
+
   workflow_dispatch:
 
 concurrency:
@@ -20,9 +22,6 @@ concurrency:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-  actions: read
 
 jobs:
 
@@ -113,13 +112,12 @@ jobs:
         run: |
           docker run -d --name supportflow-test -p 8080:80 supportflow-ticket-system:latest
           sleep 3
-          curl -f http://localhost:8080/index.html || exit 1
+          curl -f http://localhost:8080/index.html
           docker stop supportflow-test
 
 
   # =========================================================================
-  # CD STAGE 1: Publish Docker Image to GitHub Container Registry (GHCR)
-  # Runs strictly on main where production credentials/environment reside
+  # CD STAGE 1: Publish Docker Image to GHCR
   # =========================================================================
   docker-publish:
     name: Publish Docker Image to GHCR
@@ -158,12 +156,12 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: |
-              ghcr.io/sparshmajumdar/ticket-flow-system:latest
-              ghcr.io/sparshmajumdar/ticket-flow-system:${{ github.sha }}
+            ghcr.io/sparshmajumdar/ticket-flow-system:latest
+            ghcr.io/sparshmajumdar/ticket-flow-system:${{ github.sha }}
 
 
   # =========================================================================
-  # CD STAGE 2: Package and Upload GitHub Pages Artifact
+  # CD STAGE 2: Package GitHub Pages Artifact
   # =========================================================================
   package-pages:
     name: Package GitHub Pages Artifact
@@ -188,7 +186,7 @@ jobs:
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload GitHub Pages artifact
+      - name: Upload GitHub Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/
@@ -207,7 +205,7 @@ jobs:
       - docker-publish
 
     concurrency:
-      group: "pages"
+      group: pages
       cancel-in-progress: false
 
     runs-on: ubuntu-latest
@@ -229,10 +227,69 @@ jobs:
 
       - name: Publish Production Deployment Summary
         run: |
-          echo "### 🚀 Production Deployment Successful!" >> $GITHUB_STEP_SUMMARY
-          echo "- **Commit**: \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Branch**: \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- **Deployed To**: GitHub Pages" >> $GITHUB_STEP_SUMMARY
-          echo "- **Live URL**: ${{ steps.deployment.outputs.page_url }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Docker Image**: ghcr.io/sparshmajumdar/ticket-flow-system:latest" >> $GITHUB_STEP_SUMMARY
-          echo "- **Timestamp**: $(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> $GITHUB_STEP_SUMMARY
+          echo "### Production Deployment Successful!" >> $GITHUB_STEP_SUMMARY
+          echo "- Commit: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Branch: ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Deployed To: GitHub Pages" >> $GITHUB_STEP_SUMMARY
+          echo "- Live URL: ${{ steps.deployment.outputs.page_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Docker Image: ghcr.io/sparshmajumdar/ticket-flow-system:latest" >> $GITHUB_STEP_SUMMARY
+
+
+  # =========================================================================
+  # CD STAGE 4: Deploy to Oracle Linux using Self-hosted Runner
+  # =========================================================================
+  deploy-oracle-linux:
+    name: Deploy to Oracle Linux WSL
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    needs:
+      - docker-publish
+
+    runs-on: [self-hosted, Linux, X64, oracle-linux, wsl, production]
+
+    timeout-minutes: 10
+
+    steps:
+      - name: Deploy SupportFlow using Docker Compose
+        run: |
+          set -e
+
+          cd /opt/supportflow
+
+          echo "Pulling latest SupportFlow image..."
+          docker compose pull
+
+          echo "Recreating SupportFlow container..."
+          docker compose up -d --remove-orphans
+
+      - name: Verify deployment health
+        run: |
+          set -e
+
+          CONTAINER="supportflow-ticket-flow-web"
+
+          echo "Waiting for SupportFlow health check..."
+
+          for i in {1..12}; do
+            STATUS=$(docker inspect --format='{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo "starting")
+
+            echo "Health status: $STATUS"
+
+            if [ "$STATUS" = "healthy" ]; then
+              echo "SupportFlow deployment successful!"
+              exit 0
+            fi
+
+            if [ "$STATUS" = "unhealthy" ]; then
+              echo "Container is unhealthy. Displaying logs..."
+              docker logs --tail=50 "$CONTAINER"
+              exit 1
+            fi
+
+            sleep 5
+          done
+
+          echo "Health check timed out."
+          docker logs --tail=50 "$CONTAINER"
+          exit 1
