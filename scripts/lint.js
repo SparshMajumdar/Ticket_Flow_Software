@@ -29,9 +29,21 @@ const jsFiles = [
   'frontend/js/notifications.js',
   'frontend/js/app.js',
   'frontend/js/main.js',
+  'backend/src/config/env.js',
+  'backend/src/utils/sla.js',
+  'backend/src/db/postgres.js',
+  'backend/src/db/seedData.js',
+  'backend/src/repositories/store.js',
+  'backend/src/middleware/auth.js',
+  'backend/src/routes/authRoutes.js',
+  'backend/src/routes/ticketRoutes.js',
+  'backend/src/routes/notificationRoutes.js',
+  'backend/src/app.js',
+  'backend/src/server.js',
   'scripts/build-check.js',
   'scripts/lint.js',
-  'tests/project-test.js'
+  'tests/project-test.js',
+  'tests/backend-api.test.js'
 ];
 
 for (const relPath of jsFiles) {

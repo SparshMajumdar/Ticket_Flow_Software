@@ -1,7 +1,7 @@
 /**
  * SupportFlow Precision Enterprise - API & State Abstraction Client
- * Automatically manages persistent state in localStorage and is pre-configured
- * to toggle seamlessly to the backend REST API once created.
+ * Connects to the Node.js / Express.js REST API using JWT Bearer authentication,
+ * with automatic localStorage fallback when served purely statically (e.g., GitHub Pages).
  */
 
 const Api = (function () {
@@ -14,14 +14,33 @@ const Api = (function () {
     STAFF: 'supportflow_staff_v1'
   };
 
+  function detectRemoteConfig() {
+    if (typeof window === 'undefined') {
+      return { useRemote: false, baseUrl: 'http://localhost:5000/api' };
+    }
+    const { hostname, port, protocol } = window.location;
+    const isStaticHost = protocol === 'file:' || hostname.endsWith('github.io');
+    if (isStaticHost) {
+      return { useRemote: false, baseUrl: 'http://localhost:5000/api' };
+    }
+    // Same-origin /api when served by Express (port 5000) or reverse-proxied in production/Docker
+    const isLocalSeparateFrontend = (hostname === 'localhost' || hostname === '127.0.0.1') && port && port !== '5000';
+    return {
+      useRemote: true,
+      baseUrl: isLocalSeparateFrontend ? 'http://localhost:5000/api' : '/api'
+    };
+  }
+
+  const detected = detectRemoteConfig();
   const CONFIG = {
-    USE_REMOTE_API: false,
-    API_BASE_URL: 'http://localhost:5000/api'
+    USE_REMOTE_API: detected.useRemote,
+    API_BASE_URL: detected.baseUrl
   };
 
   let isStorageInitialized = false;
+  let cachedStaff = null;
 
-  // Initialize storage if empty
+  // Initialize local fallback storage if empty
   function initStorage() {
     if (isStorageInitialized) return;
     try {
@@ -54,7 +73,6 @@ const Api = (function () {
     try {
       const tickets = JSON.parse(localStorage.getItem(STORAGE_KEYS.TICKETS) || '[]');
       const now = Date.now();
-      // Dynamically re-calculate minutes remaining on every load
       return tickets.map(t => calculateSla(t, now));
     } catch (e) {
       console.error('Error loading tickets from localStorage', e);
@@ -89,36 +107,119 @@ const Api = (function () {
     };
   }
 
+  function computeMetricsFromList(tickets) {
+    let open = 0;
+    let assigned = 0;
+    let inProgress = 0;
+    let pending = 0;
+    let resolved = 0;
+    let closed = 0;
+    let escalated = 0;
+    let atRiskOrOverdue = 0;
+
+    for (let i = 0; i < tickets.length; i++) {
+      const t = tickets[i];
+      switch (t.status) {
+        case 'Open': open++; break;
+        case 'Assigned': assigned++; break;
+        case 'In Progress': inProgress++; break;
+        case 'Pending Customer': pending++; break;
+        case 'Resolved': resolved++; break;
+        case 'Closed': closed++; break;
+        case 'Escalated': escalated++; break;
+      }
+      if (t.sla && (t.sla.state === 'At Risk' || t.sla.state === 'Overdue')) {
+        atRiskOrOverdue++;
+      }
+    }
+
+    return {
+      total: tickets.length,
+      open,
+      assigned,
+      inProgress,
+      pending,
+      resolved,
+      closed,
+      escalated,
+      atRiskOrOverdue,
+      active: open + assigned + inProgress + pending + escalated
+    };
+  }
+
+  async function apiRequest(endpoint, options = {}) {
+    const session = getSession();
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    };
+
+    if (session && session.token && !options.skipAuth) {
+      headers.Authorization = `Bearer ${session.token}`;
+    }
+
+    const response = await fetch(`${CONFIG.API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers
+    });
+
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (e) {
+      data = null;
+    }
+
+    if (response.status === 401 && !options.skipAuthRedirect) {
+      clearSession();
+      if (typeof window !== 'undefined' && !window.location.pathname.endsWith('login.html') && !window.location.pathname.endsWith('staff-login.html')) {
+        window.location.replace('login.html');
+      }
+    }
+
+    if (!response.ok) {
+      const err = new Error((data && data.message) || `Request failed (${response.status})`);
+      err.status = response.status;
+      err.data = data;
+      throw err;
+    }
+
+    return data;
+  }
+
+  function getSession() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function setSession(user, role, token) {
+    const session = {
+      user,
+      role: role || user.role || 'customer',
+      token: token || ('jwt_' + Math.random().toString(36).substring(2, 15)),
+      loggedInAt: new Date().toISOString()
+    };
+    localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(session));
+    localStorage.setItem(STORAGE_KEYS.ACTIVE_ROLE, session.role);
+    return session;
+  }
+
+  function clearSession() {
+    localStorage.removeItem(STORAGE_KEYS.SESSION);
+  }
+
   return {
     config: CONFIG,
-
-    getSession() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
-        return raw ? JSON.parse(raw) : null;
-      } catch (e) {
-        return null;
-      }
-    },
-
-    setSession(user, role) {
-      const session = {
-        user,
-        role: role || user.role || 'customer',
-        token: 'jwt_' + Math.random().toString(36).substring(2, 15),
-        loggedInAt: new Date().toISOString()
-      };
-      localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(session));
-      localStorage.setItem(STORAGE_KEYS.ACTIVE_ROLE, session.role);
-      return session;
-    },
-
-    clearSession() {
-      localStorage.removeItem(STORAGE_KEYS.SESSION);
-    },
+    getSession,
+    setSession,
+    clearSession,
 
     getActiveUser(role) {
-      const session = this.getSession();
+      const session = getSession();
       if (session && session.user) {
         if (!role || session.role === role) {
           return session.user;
@@ -127,7 +228,16 @@ const Api = (function () {
       if (role === 'customer') {
         return INITIAL_USERS.customer;
       }
-      return INITIAL_USERS.staff[0]; // Default staff Marcus Vance
+      return INITIAL_USERS.staff[0];
+    },
+
+    async fetchCurrentUser() {
+      if (!CONFIG.USE_REMOTE_API) {
+        const session = getSession();
+        return session ? session.user : null;
+      }
+      const data = await apiRequest('/auth/me');
+      return data.user;
     },
 
     getRegisteredCustomers() {
@@ -139,7 +249,22 @@ const Api = (function () {
       }
     },
 
-    registerCustomer({ name, email, company, password }) {
+    async registerCustomer({ name, email, company, password }) {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          const data = await apiRequest('/auth/register', {
+            method: 'POST',
+            skipAuth: true,
+            skipAuthRedirect: true,
+            body: JSON.stringify({ name, email, company, password })
+          });
+          setSession(data.user, 'customer', data.token);
+          return { success: true, user: data.user, token: data.token };
+        } catch (err) {
+          return { success: false, message: err.message };
+        }
+      }
+
       initStorage();
       const customers = this.getRegisteredCustomers();
       const normalizedEmail = email.trim().toLowerCase();
@@ -164,32 +289,44 @@ const Api = (function () {
       customers.push(newCustomer);
       localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(customers));
 
-      // Push a welcome notification
       try {
         const notifs = JSON.parse(localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS) || '[]');
         notifs.unshift({
           id: 'notif_' + Date.now(),
           title: 'Welcome to SupportFlow',
           message: `Hello ${newCustomer.name}! Your customer account for ${newCustomer.company} is active.`,
-          type: 'info',
-          timestamp: new Date().toISOString(),
+          category: 'status',
+          timeAgo: 'Just now',
           unread: true
         });
         localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(notifs));
       } catch (e) { }
 
-      this.setSession(newCustomer, 'customer');
+      setSession(newCustomer, 'customer');
       return { success: true, user: newCustomer };
     },
 
-    loginCustomer(email, password) {
+    async loginCustomer(email, password) {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          const data = await apiRequest('/auth/login', {
+            method: 'POST',
+            skipAuth: true,
+            skipAuthRedirect: true,
+            body: JSON.stringify({ email, password })
+          });
+          setSession(data.user, 'customer', data.token);
+          return { success: true, user: data.user, token: data.token };
+        } catch (err) {
+          return { success: false, message: err.message };
+        }
+      }
+
       initStorage();
       const customers = this.getRegisteredCustomers();
       const normalizedEmail = email.trim().toLowerCase();
 
       let user = customers.find(c => c.email.toLowerCase() === normalizedEmail);
-
-      // Support fallback for default demo user
       if (!user && (normalizedEmail === 'sarah@acme.com' || normalizedEmail === 'customer@supportflow.internal')) {
         user = INITIAL_USERS.customer;
       }
@@ -198,16 +335,30 @@ const Api = (function () {
         return { success: false, message: 'Account not found. Please verify your email or sign up.' };
       }
 
-      // If user has stored password, check it (demo default password123)
       if (user.password && password && user.password !== password) {
         return { success: false, message: 'Invalid password. Please check your credentials.' };
       }
 
-      this.setSession(user, 'customer');
+      setSession(user, 'customer');
       return { success: true, user };
     },
 
-    loginCustomerMagicLink(email) {
+    async loginCustomerMagicLink(email) {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          const data = await apiRequest('/auth/magic-link', {
+            method: 'POST',
+            skipAuth: true,
+            skipAuthRedirect: true,
+            body: JSON.stringify({ email })
+          });
+          setSession(data.user, 'customer', data.token);
+          return { success: true, user: data.user, token: data.token };
+        } catch (err) {
+          return { success: false, message: err.message };
+        }
+      }
+
       initStorage();
       const customers = this.getRegisteredCustomers();
       const normalizedEmail = email.trim().toLowerCase();
@@ -218,7 +369,6 @@ const Api = (function () {
       }
 
       if (!user) {
-        // Auto-provision temporary demo user for frictionless magic link testing
         const domain = normalizedEmail.split('@')[1] || 'company.com';
         const companyName = domain.split('.')[0].toUpperCase();
         user = {
@@ -231,11 +381,24 @@ const Api = (function () {
         };
       }
 
-      this.setSession(user, 'customer');
+      setSession(user, 'customer');
       return { success: true, user };
     },
 
-    resetCustomerPassword(email, newPassword) {
+    async resetCustomerPassword(email, newPassword) {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          return await apiRequest('/auth/reset-password', {
+            method: 'POST',
+            skipAuth: true,
+            skipAuthRedirect: true,
+            body: JSON.stringify({ email, newPassword })
+          });
+        } catch (err) {
+          return { success: false, message: err.message };
+        }
+      }
+
       initStorage();
       const customers = this.getRegisteredCustomers();
       const normalizedEmail = email.trim().toLowerCase();
@@ -248,14 +411,27 @@ const Api = (function () {
       return { success: true, message: 'Password reset successful! You can now log in with your new credentials.' };
     },
 
-    loginStaff(email, password) {
+    async loginStaff(email, password, isSso = false) {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          const data = await apiRequest('/auth/staff/login', {
+            method: 'POST',
+            skipAuth: true,
+            skipAuthRedirect: true,
+            body: JSON.stringify({ email, password, sso: isSso })
+          });
+          setSession(data.user, 'staff', data.token);
+          return { success: true, user: data.user, token: data.token };
+        } catch (err) {
+          return { success: false, message: err.message };
+        }
+      }
+
       initStorage();
-      const staffList = this.getStaffMembers();
+      const staffList = INITIAL_USERS.staff;
       const normalizedEmail = email.trim().toLowerCase();
 
       let staffMember = staffList.find(s => s.email.toLowerCase() === normalizedEmail);
-
-      // Also support by ID or loose matching
       if (!staffMember) {
         staffMember = staffList.find(s => s.email.toLowerCase().includes(normalizedEmail.replace('@supportflow.internal', '')));
       }
@@ -264,11 +440,22 @@ const Api = (function () {
         return { success: false, message: 'Internal staff record not found for this email address.' };
       }
 
-      this.setSession(staffMember, 'staff');
+      setSession(staffMember, 'staff');
       return { success: true, user: staffMember };
     },
 
-    getStaffMembers() {
+    async getStaffMembers() {
+      if (CONFIG.USE_REMOTE_API) {
+        if (cachedStaff) return cachedStaff;
+        try {
+          const data = await apiRequest('/auth/staff');
+          cachedStaff = data.staff || INITIAL_USERS.staff;
+          return cachedStaff;
+        } catch (err) {
+          return INITIAL_USERS.staff;
+        }
+      }
+
       initStorage();
       try {
         const stored = localStorage.getItem(STORAGE_KEYS.STAFF);
@@ -280,16 +467,14 @@ const Api = (function () {
 
     async getTickets() {
       if (CONFIG.USE_REMOTE_API) {
-        const res = await fetch(`${CONFIG.API_BASE_URL}/tickets`);
-        return await res.json();
+        return await apiRequest('/tickets');
       }
       return loadTickets();
     },
 
     async getTicketById(id) {
       if (CONFIG.USE_REMOTE_API) {
-        const res = await fetch(`${CONFIG.API_BASE_URL}/tickets/${id}`);
-        return await res.json();
+        return await apiRequest(`/tickets/${encodeURIComponent(id)}`);
       }
       const tickets = loadTickets();
       return tickets.find(t => t.id === id) || null;
@@ -297,19 +482,16 @@ const Api = (function () {
 
     async createTicket(payload) {
       if (CONFIG.USE_REMOTE_API) {
-        const res = await fetch(`${CONFIG.API_BASE_URL}/tickets`, {
+        return await apiRequest('/tickets', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
-        return await res.json();
       }
 
       const tickets = loadTickets();
       const newIdNumber = 8488 + tickets.length + Math.floor(Math.random() * 10) + 1;
       const newId = `SF-${newIdNumber}`;
 
-      // Default 4-hour SLA deadline for standard tickets, 1-hour for Critical
       const slaMinutes = payload.priority === 'Critical' ? 60 : 240;
       const deadlineDate = new Date(Date.now() + slaMinutes * 60 * 1000);
 
@@ -348,6 +530,13 @@ const Api = (function () {
     },
 
     async updateStatus(id, newStatus, user) {
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest(`/tickets/${encodeURIComponent(id)}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: newStatus })
+        });
+      }
+
       const tickets = loadTickets();
       const index = tickets.findIndex(t => t.id === id);
       if (index === -1) throw new Error('Ticket not found');
@@ -369,6 +558,13 @@ const Api = (function () {
     },
 
     async assignTicket(id, employeeId, user) {
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest(`/tickets/${encodeURIComponent(id)}/assign`, {
+          method: 'PATCH',
+          body: JSON.stringify({ employeeId: employeeId || null })
+        });
+      }
+
       const tickets = loadTickets();
       const index = tickets.findIndex(t => t.id === id);
       if (index === -1) throw new Error('Ticket not found');
@@ -393,6 +589,12 @@ const Api = (function () {
     },
 
     async escalateTicket(id, user) {
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest(`/tickets/${encodeURIComponent(id)}/escalate`, {
+          method: 'POST'
+        });
+      }
+
       const tickets = loadTickets();
       const index = tickets.findIndex(t => t.id === id);
       if (index === -1) throw new Error('Ticket not found');
@@ -414,6 +616,16 @@ const Api = (function () {
     },
 
     async addComment(id, comment) {
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest(`/tickets/${encodeURIComponent(id)}/comments`, {
+          method: 'POST',
+          body: JSON.stringify({
+            text: comment.text,
+            isInternal: Boolean(comment.isInternal)
+          })
+        });
+      }
+
       const tickets = loadTickets();
       const index = tickets.findIndex(t => t.id === id);
       if (index === -1) throw new Error('Ticket not found');
@@ -443,6 +655,14 @@ const Api = (function () {
     },
 
     async getNotifications() {
+      if (CONFIG.USE_REMOTE_API) {
+        try {
+          return await apiRequest('/notifications');
+        } catch (err) {
+          return [];
+        }
+      }
+
       try {
         return JSON.parse(localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS) || '[]');
       } catch (e) {
@@ -451,6 +671,10 @@ const Api = (function () {
     },
 
     async markAllNotificationsRead() {
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest('/notifications/read-all', { method: 'PATCH' });
+      }
+
       const notifs = await this.getNotifications();
       const updated = notifs.map(n => ({ ...n, unread: false }));
       localStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(updated));
@@ -458,44 +682,13 @@ const Api = (function () {
     },
 
     async getMetrics(preloadedTickets) {
-      const tickets = preloadedTickets || loadTickets();
-      let open = 0;
-      let assigned = 0;
-      let inProgress = 0;
-      let pending = 0;
-      let resolved = 0;
-      let closed = 0;
-      let escalated = 0;
-      let atRiskOrOverdue = 0;
-
-      for (let i = 0; i < tickets.length; i++) {
-        const t = tickets[i];
-        switch (t.status) {
-          case 'Open': open++; break;
-          case 'Assigned': assigned++; break;
-          case 'In Progress': inProgress++; break;
-          case 'Pending Customer': pending++; break;
-          case 'Resolved': resolved++; break;
-          case 'Closed': closed++; break;
-          case 'Escalated': escalated++; break;
-        }
-        if (t.sla && (t.sla.state === 'At Risk' || t.sla.state === 'Overdue')) {
-          atRiskOrOverdue++;
-        }
+      if (preloadedTickets) {
+        return computeMetricsFromList(preloadedTickets);
       }
-
-      return {
-        total: tickets.length,
-        open,
-        assigned,
-        inProgress,
-        pending,
-        resolved,
-        closed,
-        escalated,
-        atRiskOrOverdue,
-        active: open + assigned + inProgress + pending + escalated
-      };
+      if (CONFIG.USE_REMOTE_API) {
+        return await apiRequest('/tickets/metrics');
+      }
+      return computeMetricsFromList(loadTickets());
     }
   };
 })();

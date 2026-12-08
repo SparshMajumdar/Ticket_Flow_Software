@@ -2,10 +2,10 @@
   "name": "supportflow-ticket-system",
   "version": "1.0.0",
   "description": "SupportFlow Precision Enterprise - Customer Support Ticket Management System",
-  "main": "frontend/index.html",
+  "main": "backend/src/server.js",
   "scripts": {
-    "start": "npx serve frontend",
-    "dev": "npx serve frontend",
+    "start": "node backend/src/server.js",
+    "dev": "node --watch backend/src/server.js",
     "build": "node scripts/build-check.js",
     "lint": "node scripts/lint.js",
     "test": "node --test"
@@ -18,5 +18,13 @@
     "devops"
   ],
   "author": "SupportFlow Engineering",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
+  }
 }

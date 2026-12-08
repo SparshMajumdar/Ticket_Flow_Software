@@ -281,22 +281,27 @@
       ssoBtn.addEventListener('click', () => {
         const activeCard = document.querySelector('.staff-select-card.active');
         const email = activeCard ? activeCard.getAttribute('data-email') : 'marcus@supportflow.internal';
-        
+        const originalSsoHtml = ssoBtn.innerHTML;
+
         ssoBtn.disabled = true;
         ssoBtn.innerHTML = `
           <span class="material-symbols-outlined text-[18px]" style="animation: spin 1s linear infinite;">sync</span>
           <span>Exchanging Okta SAML Tokens...</span>
         `;
 
-        setTimeout(() => {
-          const result = Api.loginStaff(email, 'sso_auth');
+        setTimeout(async () => {
+          const result = await Api.loginStaff(email, null, true);
           if (result.success) {
             showToast(`SSO Authenticated as ${result.user.name} (${result.user.role})`);
             setTimeout(() => {
               window.location.href = 'index.html?role=staff';
             }, 600);
+          } else {
+            ssoBtn.disabled = false;
+            ssoBtn.innerHTML = originalSsoHtml;
+            showAlert(result.message || 'SSO authentication failed.');
           }
-        }, 700);
+        }, 400);
       });
 
       // Standard form submit
@@ -326,8 +331,8 @@
           <span>Verifying Staff Credentials &amp; RBAC...</span>
         `;
 
-        setTimeout(() => {
-          const result = Api.loginStaff(email, password);
+        setTimeout(async () => {
+          const result = await Api.loginStaff(email, password);
 
           if (result.success) {
             submitBtn.innerHTML = `
@@ -340,14 +345,14 @@
 
             setTimeout(() => {
               window.location.href = 'index.html?role=staff';
-            }, 800);
+            }, 600);
           } else {
             submitBtn.disabled = false;
             submitBtn.innerHTML = originalText;
             submitBtn.style.backgroundColor = '';
             showAlert(result.message || 'Authentication failed. Please verify your staff credentials.');
           }
-        }, 600);
+        }, 400);
       });
 
       function showAlert(msg) {
