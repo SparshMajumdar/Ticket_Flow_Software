@@ -627,8 +627,8 @@
           <span>Verifying Magic OTP Code...</span>
         `;
 
-        setTimeout(() => {
-          const result = Api.loginCustomerMagicLink(email);
+        setTimeout(async () => {
+          const result = await Api.loginCustomerMagicLink(email);
           if (result.success) {
             btnOtpSubmit.innerHTML = `
               <span class="material-symbols-outlined text-[18px]">check_circle</span>
@@ -640,8 +640,12 @@
             setTimeout(() => {
               window.location.href = 'index.html?role=customer';
             }, 700);
+          } else {
+            btnOtpSubmit.disabled = false;
+            btnOtpSubmit.innerHTML = '<span>Verify &amp; Enter Support Desk</span>';
+            showAlert(result.message || 'Magic code authentication failed.');
           }
-        }, 700);
+        }, 400);
       });
 
       // SSO Button handlers
@@ -658,15 +662,19 @@
           const origText = sso.btn.innerHTML;
           sso.btn.innerHTML = `<span class="material-symbols-outlined text-[16px]" style="animation: spin 1s linear infinite;">sync</span><span>SSO...</span>`;
 
-          setTimeout(() => {
-            const result = Api.loginCustomerMagicLink(email);
+          setTimeout(async () => {
+            const result = await Api.loginCustomerMagicLink(email);
             if (result.success) {
               showToast(`Authenticated via ${sso.name} SSO as ${result.user.name} (${result.user.company})`);
               setTimeout(() => {
                 window.location.href = 'index.html?role=customer';
               }, 600);
+            } else {
+              sso.btn.disabled = false;
+              sso.btn.innerHTML = origText;
+              showAlert(result.message || 'SSO authentication failed.');
             }
-          }, 600);
+          }, 400);
         });
       });
 
@@ -697,8 +705,8 @@
           <span>Verifying Credentials...</span>
         `;
 
-        setTimeout(() => {
-          const result = Api.loginCustomer(email, password);
+        setTimeout(async () => {
+          const result = await Api.loginCustomer(email, password);
 
           if (result.success) {
             submitBtn.innerHTML = `
@@ -711,14 +719,14 @@
 
             setTimeout(() => {
               window.location.href = 'index.html?role=customer';
-            }, 800);
+            }, 600);
           } else {
             submitBtn.disabled = false;
             submitBtn.innerHTML = originalBtnText;
             submitBtn.style.backgroundColor = '';
             showAlert(result.message || 'Unable to authenticate. Please check your credentials.');
           }
-        }, 600);
+        }, 400);
       });
 
       // Forgot Password Modal Triggers
@@ -790,7 +798,7 @@
         }
       });
 
-      btnUpdatePassword.addEventListener('click', () => {
+      btnUpdatePassword.addEventListener('click', async () => {
         const mail = resetEmail.value.trim();
         const newPass = newPassword.value;
 
@@ -799,7 +807,7 @@
           return;
         }
 
-        Api.resetCustomerPassword(mail, newPass);
+        await Api.resetCustomerPassword(mail, newPass);
         forgotPasswordModal.classList.remove('show');
         emailInput.value = mail;
         passwordInput.value = newPass;

@@ -540,8 +540,8 @@
           <span>Provisioning Account...</span>
         `;
 
-        setTimeout(() => {
-          const result = Api.registerCustomer({
+        setTimeout(async () => {
+          const result = await Api.registerCustomer({
             name,
             company,
             email,
@@ -559,14 +559,14 @@
 
             setTimeout(() => {
               window.location.href = 'index.html?role=customer';
-            }, 800);
+            }, 600);
           } else {
             submitBtn.disabled = false;
             submitBtn.innerHTML = originalBtnText;
             submitBtn.style.backgroundColor = '';
             showAlert(result.message || 'Unable to complete registration.');
           }
-        }, 600);
+        }, 400);
       });
 
       function showAlert(msg) {

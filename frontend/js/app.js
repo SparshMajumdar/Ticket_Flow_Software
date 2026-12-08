@@ -7,12 +7,20 @@ const App = (function() {
   let currentRole = 'customer'; // 'customer' or 'staff'
   let currentStaffView = 'queue'; // 'queue' or 'analytics'
 
-  function init() {
+  async function init() {
     // Authentication guard: verify active session before initializing application
     const session = Api.getSession();
     if (!session) {
       window.location.replace('login.html');
       return;
+    }
+
+    if (Api.config.USE_REMOTE_API) {
+      try {
+        await Api.fetchCurrentUser();
+      } catch (err) {
+        return;
+      }
     }
 
     setupRoleSwitcher();
@@ -30,7 +38,7 @@ const App = (function() {
     const urlParams = new URLSearchParams(window.location.search);
     const roleParam = urlParams.get('role');
 
-    if (roleParam === 'staff' || (!roleParam && session.role === 'staff')) {
+    if ((roleParam === 'staff' && session.role === 'staff') || (!roleParam && session.role === 'staff')) {
       setRole('staff');
     } else {
       setRole('customer');
@@ -95,6 +103,12 @@ const App = (function() {
   }
 
   function setRole(role, notify = false) {
+    const session = Api.getSession();
+    if (role === 'staff' && Api.config.USE_REMOTE_API && session && session.role !== 'staff') {
+      showToast('Staff sign-in required for Admin Operations Desk.');
+      return;
+    }
+
     currentRole = role;
 
     const custBtn = document.getElementById('roleBtnCustomer');

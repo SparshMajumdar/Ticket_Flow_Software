@@ -189,7 +189,7 @@ const AdminPortal = (function() {
 
     const modalBody = document.getElementById('adminConsoleBody');
     const modalTitle = document.getElementById('adminConsoleTitle');
-    const staffMembers = Api.getStaffMembers();
+    const staffMembers = await Api.getStaffMembers();
 
     modalTitle.innerHTML = `Admin Triage Console: <span class="font-mono text-primary">#${ticket.id}</span>`;
 

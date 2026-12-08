@@ -1,15 +1,78 @@
+
 services:
+  # Frontend + Backend Application
   ticket-flow-web:
     build:
       context: .
       dockerfile: Dockerfile
+
     container_name: supportflow-ticket-flow-web
+
     ports:
       - "8080:80"
+
+    environment:
+      NODE_ENV: production
+      PORT: 80
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+
+      # Database Configuration
+      DB_CLIENT: postgres
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB}
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+
+      # Authentication
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
     restart: unless-stopped
+
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:80/index.html"]
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:80/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
 
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+
+    container_name: supportflow-postgres
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+    volumes:
+      # Persistent database storage
+      - pgdata:/var/lib/postgresql/data
+
+      # Initialize database schema
+      - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+    restart: unless-stopped
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+# Persistent Docker Volume
+volumes:
+  pgdata:
+    name: supportflow_postgres_data
