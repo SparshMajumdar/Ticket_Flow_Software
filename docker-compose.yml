@@ -2,6 +2,9 @@
 services:
   # Frontend + Backend Application
   ticket-flow-web:
+    image: ghcr.io/sparshmajumdar/ticket-flow-system:latest
+
+    # Retain local build capability
     build:
       context: .
       dockerfile: Dockerfile
@@ -51,14 +54,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
 
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-
     volumes:
-      # Persistent database storage
       - pgdata:/var/lib/postgresql/data
-
-      # Initialize database schema
       - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
 
     restart: unless-stopped
@@ -72,7 +69,6 @@ services:
       retries: 5
       start_period: 10s
 
-# Persistent Docker Volume
 volumes:
   pgdata:
     name: supportflow_postgres_data
