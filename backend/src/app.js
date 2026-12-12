@@ -3,13 +3,33 @@ const express = require('express');
 const cors = require('cors');
 const config = require('./config/env');
 const { createMemoryStore } = require('./repositories/store');
+const { createPostgresStore } = require('./repositories/postgresStore');
 const createAuthRouter = require('./routes/authRoutes');
 const createTicketRouter = require('./routes/ticketRoutes');
 const createNotificationRouter = require('./routes/notificationRoutes');
 
+function resolveStore(options = {}) {
+  if (options.store) {
+    const inferredClient = options.dbClient || options.store.dbClient || config.dbClient;
+    return { store: options.store, dbClient: inferredClient };
+  }
+
+  const dbClient = String(options.dbClient || config.dbClient || 'memory').toLowerCase();
+
+  if (dbClient === 'memory') {
+    return { store: createMemoryStore(), dbClient: 'memory' };
+  }
+
+  if (dbClient === 'postgres') {
+    return { store: createPostgresStore(options.postgres), dbClient: 'postgres' };
+  }
+
+  throw new Error(`Unsupported DB_CLIENT "${dbClient}". Expected "memory" or "postgres".`);
+}
+
 function createApp(options = {}) {
   const app = express();
-  const store = options.store || createMemoryStore();
+  const { store, dbClient } = resolveStore(options);
   const frontendDir = path.resolve(__dirname, '../../frontend');
 
   // Core middleware
@@ -18,14 +38,14 @@ function createApp(options = {}) {
 
   // Healthcheck endpoints
   app.get('/healthz', (req, res) => {
-    res.status(200).json({ status: 'ok', service: 'supportflow-api', dbClient: config.dbClient });
+    res.status(200).json({ status: 'ok', service: 'supportflow-api', dbClient });
   });
 
   app.get('/api/health', (req, res) => {
     res.status(200).json({
       status: 'ok',
       service: 'supportflow-api',
-      dbClient: config.dbClient,
+      dbClient,
       timestamp: new Date().toISOString()
     });
   });
@@ -46,17 +66,19 @@ function createApp(options = {}) {
   // Serve static frontend application
   app.use(express.static(frontendDir, { index: 'index.html' }));
 
-  // Global error handler
+  // Global error handler (never expose internal DB/SQL details to clients)
   app.use((err, req, res, _next) => {
     console.error('[SupportFlow API Error]', err);
-    res.status(err.status || 500).json({
+    const status = err && Number.isInteger(err.status) ? err.status : 500;
+    const isClientError = status >= 400 && status < 500;
+    res.status(status).json({
       success: false,
-      message: err.message || 'Internal server error'
+      message: isClientError && err.message ? err.message : 'Internal server error'
     });
   });
 
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, resolveStore };
 

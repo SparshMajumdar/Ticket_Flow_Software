@@ -350,9 +350,172 @@ function createSeedNotifications() {
   ];
 }
 
+function parseRelativeTimeAgoToIso(timeAgo, baseNowMs = Date.now()) {
+  if (!timeAgo || typeof timeAgo !== 'string') {
+    return new Date(baseNowMs).toISOString();
+  }
+  const match = timeAgo.trim().match(/^(\d+)\s*([mhd])\s+ago$/i);
+  if (!match) {
+    return new Date(baseNowMs).toISOString();
+  }
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const multipliers = { m: 60 * 1000, h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000 };
+  return new Date(baseNowMs - value * (multipliers[unit] || 0)).toISOString();
+}
+
+async function seedPostgresDatabase(postgresClient) {
+  const postgres = postgresClient || require('./postgres');
+  const seedUsers = createSeedUsers();
+  const seedTickets = createSeedTickets();
+  const seedNotifications = createSeedNotifications();
+  const userIdByName = new Map(seedUsers.map((u) => [u.name, u.id]));
+
+  await postgres.withTransaction(async (client) => {
+    for (const user of seedUsers) {
+      await client.query(
+        `INSERT INTO users (
+           id, name, email, company, role, job_title, avatar_text, password_hash, created_at, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+         ON CONFLICT DO NOTHING`,
+        [
+          user.id,
+          user.name,
+          user.email.toLowerCase(),
+          user.company || null,
+          user.role,
+          user.jobTitle || null,
+          user.avatarText,
+          user.passwordHash,
+          user.createdAt
+        ]
+      );
+    }
+
+    for (const ticket of seedTickets) {
+      const ticketRes = await client.query(
+        `INSERT INTO tickets (
+           id, subject, description, category, priority, status,
+           customer_id, assigned_employee_id, sla_deadline, created_at, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [
+          ticket.id,
+          ticket.subject,
+          ticket.description,
+          ticket.category,
+          ticket.priority,
+          ticket.status,
+          ticket.customer.id,
+          ticket.assignedEmployee ? ticket.assignedEmployee.id : null,
+          ticket.sla.deadline,
+          ticket.createdAt,
+          ticket.updatedAt
+        ]
+      );
+
+      // Only seed child rows when the ticket itself was newly inserted
+      if (ticketRes.rowCount > 0) {
+        for (const att of ticket.attachments || []) {
+          await client.query(
+            `INSERT INTO ticket_attachments (ticket_id, name, size, mime_type, url, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              ticket.id,
+              att.name,
+              att.size || '0 KB',
+              att.type || att.mimeType || 'application/octet-stream',
+              att.url || null,
+              ticket.createdAt
+            ]
+          );
+        }
+
+        for (const comment of ticket.comments || []) {
+          await client.query(
+            `INSERT INTO ticket_comments (
+               id, ticket_id, author_id, author_name, author_role, is_internal, body, created_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              comment.id,
+              ticket.id,
+              userIdByName.get(comment.author) || null,
+              comment.author,
+              comment.authorRole,
+              Boolean(comment.isInternal),
+              comment.text,
+              comment.timestamp
+            ]
+          );
+        }
+
+        for (const entry of ticket.history || []) {
+          await client.query(
+            `INSERT INTO ticket_history (id, ticket_id, action, actor_name, details, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (id) DO NOTHING`,
+            [
+              entry.id,
+              ticket.id,
+              entry.action,
+              entry.user,
+              entry.details,
+              entry.timestamp
+            ]
+          );
+        }
+      }
+    }
+
+    const baseNow = Date.now();
+    for (const notif of seedNotifications) {
+      await client.query(
+        `INSERT INTO notifications (
+           id, user_id, category, urgent, unread, title, message, ticket_id, created_at
+         )
+         VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          notif.id,
+          notif.category || 'status',
+          Boolean(notif.urgent),
+          Boolean(notif.unread),
+          notif.title,
+          notif.message,
+          notif.ticketId || null,
+          parseRelativeTimeAgoToIso(notif.timeAgo, baseNow)
+        ]
+      );
+    }
+
+    await client.query('CREATE SEQUENCE IF NOT EXISTS ticket_number_seq START WITH 8496');
+    await client.query(
+      `SELECT setval(
+         'ticket_number_seq',
+         GREATEST(
+           8496,
+           COALESCE(
+             (SELECT MAX(CAST(SUBSTRING(id FROM '^SF-([0-9]+)$') AS INTEGER))
+              FROM tickets
+              WHERE id ~ '^SF-[0-9]+$'),
+             8495
+           ) + 1
+         ),
+         false
+       )`
+    );
+  });
+}
+
 module.exports = {
   createSeedUsers,
   createSeedTickets,
-  createSeedNotifications
+  createSeedNotifications,
+  seedPostgresDatabase
 };
 

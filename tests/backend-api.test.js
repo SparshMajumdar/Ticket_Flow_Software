@@ -2,12 +2,14 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const { PassThrough } = require("node:stream");
-const { createApp } = require("../backend/src/app");
+const { createApp, resolveStore } = require("../backend/src/app");
 const { createMemoryStore } = require("../backend/src/repositories/store");
+const postgres = require("../backend/src/db/postgres");
+const { initializeDatabase } = require("../backend/src/server");
 
-function createTestClient() {
-  const store = createMemoryStore();
-  const app = createApp({ store });
+function createTestClient(appInstance) {
+  const store = appInstance ? null : createMemoryStore();
+  const app = appInstance || createApp({ store });
 
   return {
     async request(path, { method = "GET", token, body } = {}) {
@@ -268,4 +270,93 @@ test("Staff authentication, triage operations, metrics, and notifications", asyn
   });
   assert.equal(readAll.status, 200);
   assert.equal(readAll.data.every((n) => n.unread === false), true);
+});
+
+test("Database selection respects DB_CLIENT and fails when PostgreSQL is unavailable", async () => {
+  const memResolved = resolveStore({ dbClient: "memory" });
+  assert.equal(memResolved.dbClient, "memory");
+  assert.equal(memResolved.store.dbClient, "memory");
+
+  const pgResolved = resolveStore({ dbClient: "postgres" });
+  assert.equal(pgResolved.dbClient, "postgres");
+  assert.equal(pgResolved.store.dbClient, "postgres");
+
+  assert.throws(
+    () => resolveStore({ dbClient: "sqlite" }),
+    /Unsupported DB_CLIENT/
+  );
+
+  await postgres.configurePool({
+    host: "127.0.0.1",
+    port: 59999,
+    database: "nonexistent_test_db",
+    user: "invalid_user",
+    password: "invalid_password",
+    connectionTimeoutMillis: 300
+  });
+
+  try {
+    await assert.rejects(
+      () => initializeDatabase("postgres"),
+      (err) => err instanceof Error && err.message.length > 0
+    );
+  } finally {
+    await postgres.configurePool(null);
+  }
+});
+
+test("Password reset, status lifecycle, customer isolation, and DB error sanitization", async () => {
+  const client = createTestClient();
+
+  // Password reset on memory store
+  const resetRes = await client.request("/api/auth/reset-password", {
+    method: "POST",
+    body: { email: "robert@globex.io", newPassword: "newsecret456" }
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.success, true);
+
+  const robertLogin = await client.request("/api/auth/login", {
+    method: "POST",
+    body: { email: "robert@globex.io", password: "newsecret456" }
+  });
+  assert.equal(robertLogin.status, 200);
+  const robertToken = robertLogin.data.token;
+
+  // Robert cannot view Sarah's ticket SF-8488
+  const forbiddenTicket = await client.request("/api/tickets/SF-8488", {
+    token: robertToken
+  });
+  assert.equal(forbiddenTicket.status, 403);
+
+  // Staff updates status on SF-8491 and verifies history
+  const staffLogin = await client.request("/api/auth/staff/login", {
+    method: "POST",
+    body: { email: "elena@supportflow.internal", password: "operator2026" }
+  });
+  assert.equal(staffLogin.status, 200);
+  const staffToken = staffLogin.data.token;
+
+  const statusUpdate = await client.request("/api/tickets/SF-8491/status", {
+    method: "PATCH",
+    token: staffToken,
+    body: { status: "In Progress" }
+  });
+  assert.equal(statusUpdate.status, 200);
+  assert.equal(statusUpdate.data.status, "In Progress");
+  assert.ok(statusUpdate.data.history.some((h) => h.action === "STATUS_CHANGED"));
+
+  // Database errors must not leak internal SQL/connection details
+  const failingStore = {
+    ...createMemoryStore(),
+    dbClient: "postgres",
+    async listTickets() {
+      throw new Error('password authentication failed for user "supportflow_user" at pg://secret-host');
+    }
+  };
+  const failingClient = createTestClient(createApp({ store: failingStore, dbClient: "postgres" }));
+  const errRes = await failingClient.request("/api/tickets", { token: staffToken });
+  assert.equal(errRes.status, 500);
+  assert.equal(errRes.data.success, false);
+  assert.equal(errRes.data.message, "Internal server error");
 });
