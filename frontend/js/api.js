@@ -499,6 +499,29 @@ const Api = (function () {
 
       const slaMinutes = payload.priority === 'Critical' ? 60 : 240;
       const deadlineDate = new Date(Date.now() + slaMinutes * 60 * 1000);
+      const assignedStaff = payload.assignedEmployeeId
+        ? INITIAL_USERS.staff.find(e => e.id === payload.assignedEmployeeId) || null
+        : null;
+
+      const history = [
+        {
+          id: `h_${Date.now()}`,
+          action: 'CREATED',
+          user: payload.customer?.name || 'Customer',
+          details: `Ticket submitted with priority ${payload.priority}`,
+          timestamp: new Date().toISOString()
+        }
+      ];
+
+      if (assignedStaff) {
+        history.push({
+          id: `h_${Date.now()}_assign`,
+          action: 'ASSIGNED',
+          user: payload.customer?.name || 'Customer',
+          details: `Assigned to ${assignedStaff.name}`,
+          timestamp: new Date().toISOString()
+        });
+      }
 
       const newTicket = {
         id: newId,
@@ -506,9 +529,11 @@ const Api = (function () {
         description: payload.description,
         category: payload.category,
         priority: payload.priority,
-        status: 'Open',
+        status: assignedStaff ? 'Assigned' : 'Open',
         customer: payload.customer || INITIAL_USERS.customer,
-        assignedEmployee: null,
+        assignedEmployee: assignedStaff
+          ? { id: assignedStaff.id, name: assignedStaff.name, role: assignedStaff.role }
+          : null,
         sla: {
           deadline: deadlineDate.toISOString(),
           minutesRemaining: slaMinutes,
@@ -516,15 +541,7 @@ const Api = (function () {
         },
         attachments: payload.attachments || [],
         comments: [],
-        history: [
-          {
-            id: `h_${Date.now()}`,
-            action: 'CREATED',
-            user: payload.customer?.name || 'Customer',
-            details: `Ticket submitted with priority ${payload.priority}`,
-            timestamp: new Date().toISOString()
-          }
-        ],
+        history,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };

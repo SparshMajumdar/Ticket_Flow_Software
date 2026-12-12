@@ -2227,9 +2227,11 @@ textarea.form-control {
   transition: all var(--transition-normal);
 }
 
+.modal-backdrop.open,
 .modal-backdrop.show {
   opacity: 1;
   visibility: visible;
+  pointer-events: auto;
 }
 
 .modal-dialog {
@@ -2281,6 +2283,8 @@ textarea.form-control {
 
 .modal-body {
   padding: 1.5rem;
+  overflow-y: auto;
+  flex: 1;
 }
 
 .modal-footer {

@@ -425,4 +425,21 @@ test("Stale JWT user validation, customer ticket closure rules, reset-password 4
   assert.equal(sarahNotifs.data.some((n) => n.ticketId === "SF-8492"), false);
   assert.equal(sarahNotifs.data.some((n) => n.category === "mentions"), false);
   assert.ok(sarahNotifs.data.some((n) => n.ticketId === "SF-8488"));
+
+  // Customer can create a ticket and optionally assign it to a staff member
+  const assignedCreate = await client.request("/api/tickets", {
+    method: "POST",
+    token: sarahToken,
+    body: {
+      subject: "Direct staff assignment on creation",
+      description: "Assigning directly to Marcus Vance from New Ticket form.",
+      category: "Infrastructure",
+      priority: "High",
+      assignedEmployeeId: "emp_0211"
+    }
+  });
+  assert.equal(assignedCreate.status, 201);
+  assert.equal(assignedCreate.data.status, "Assigned");
+  assert.equal(assignedCreate.data.assignedEmployee.id, "emp_0211");
+  assert.ok(assignedCreate.data.history.some((h) => h.action === "ASSIGNED"));
 });
