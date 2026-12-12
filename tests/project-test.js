@@ -214,3 +214,89 @@ test("SupportFlow utilities provide security escaping and debounce", () => {
     assert.equal(sf.escapeHtml("<script>'test'&\""), "&lt;script&gt;&#39;test&#39;&amp;&quot;");
     assert.equal(typeof sf.debounce, "function", "debounce must be a function");
 });
+
+test("Api configures same-origin /api for Docker ports (8080/8081) and preserves GitHub Pages fallback", async () => {
+    const stateCode = fs.readFileSync(path.join(projectRoot, "frontend/js/state.js"), "utf8");
+    const apiCode = fs.readFileSync(path.join(projectRoot, "frontend/js/api.js"), "utf8");
+
+    function loadApiForLocation(locationObj) {
+        const storage = new Map();
+        const fetchCalls = [];
+        const sandbox = {
+            console,
+            Date,
+            Math,
+            JSON,
+            encodeURIComponent,
+            window: {
+                location: {
+                    pathname: "/signup.html",
+                    replace: () => {},
+                    ...locationObj
+                }
+            },
+            localStorage: {
+                getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+                setItem: (k, v) => storage.set(k, String(v)),
+                removeItem: (k) => storage.delete(k)
+            },
+            fetch: async (url, init) => {
+                fetchCalls.push({ url, init });
+                return {
+                    ok: true,
+                    status: 201,
+                    json: async () => ({
+                        success: true,
+                        user: { id: "usr_1", name: "Test User", email: "test@example.com", role: "customer" },
+                        token: "jwt-test-token"
+                    })
+                };
+            }
+        };
+        vm.createContext(sandbox);
+        vm.runInContext(`${stateCode}\n${apiCode}\nthis.Api = Api;`, sandbox);
+        return { Api: sandbox.Api, fetchCalls, storage };
+    }
+
+    // 1. Windows Docker port 8080 -> same-origin /api
+    const dockerWin = loadApiForLocation({ protocol: "http:", hostname: "localhost", port: "8080" });
+    assert.equal(dockerWin.Api.config.USE_REMOTE_API, true);
+    assert.equal(dockerWin.Api.config.API_BASE_URL, "/api");
+    const reg8080 = await dockerWin.Api.registerCustomer({
+        name: "Win User",
+        email: "win@example.com",
+        company: "WinCo",
+        password: "password123"
+    });
+    assert.equal(reg8080.success, true);
+    assert.equal(dockerWin.fetchCalls.length, 1);
+    assert.equal(dockerWin.fetchCalls[0].url, "/api/auth/register");
+
+    // 2. Oracle Linux Docker port 8081 -> same-origin /api
+    const dockerLinux = loadApiForLocation({ protocol: "http:", hostname: "localhost", port: "8081" });
+    assert.equal(dockerLinux.Api.config.USE_REMOTE_API, true);
+    assert.equal(dockerLinux.Api.config.API_BASE_URL, "/api");
+    const reg8081 = await dockerLinux.Api.registerCustomer({
+        name: "Linux User",
+        email: "linux@example.com",
+        company: "LinuxCo",
+        password: "password123"
+    });
+    assert.equal(reg8081.success, true);
+    assert.equal(dockerLinux.fetchCalls.length, 1);
+    assert.equal(dockerLinux.fetchCalls[0].url, "/api/auth/register");
+
+    // 3. GitHub Pages -> localStorage fallback (no remote fetch)
+    const ghPages = loadApiForLocation({ protocol: "https:", hostname: "sparshmajumdar.github.io", port: "" });
+    assert.equal(ghPages.Api.config.USE_REMOTE_API, false);
+    const regGh = await ghPages.Api.registerCustomer({
+        name: "Pages User",
+        email: "pages@example.com",
+        company: "PagesCo",
+        password: "password123"
+    });
+    assert.equal(regGh.success, true);
+    assert.equal(ghPages.fetchCalls.length, 0);
+    const savedCustomers = JSON.parse(ghPages.storage.get("supportflow_customers_v1"));
+    assert.ok(savedCustomers.some((c) => c.email === "pages@example.com"));
+});

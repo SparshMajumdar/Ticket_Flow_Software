@@ -15,19 +15,23 @@ const Api = (function () {
   };
 
   function detectRemoteConfig() {
-    if (typeof window === 'undefined') {
-      return { useRemote: false, baseUrl: 'http://localhost:5000/api' };
+    if (typeof window === 'undefined' || !window.location) {
+      return { useRemote: false, baseUrl: '/api' };
     }
-    const { hostname, port, protocol } = window.location;
-    const isStaticHost = protocol === 'file:' || hostname.endsWith('github.io');
+    const { hostname, protocol } = window.location;
+    const isStaticHost =
+      protocol === 'file:' ||
+      hostname === 'github.io' ||
+      hostname.endsWith('.github.io');
+
     if (isStaticHost) {
-      return { useRemote: false, baseUrl: 'http://localhost:5000/api' };
+      return { useRemote: false, baseUrl: '/api' };
     }
-    // Same-origin /api when served by Express (port 5000) or reverse-proxied in production/Docker
-    const isLocalSeparateFrontend = (hostname === 'localhost' || hostname === '127.0.0.1') && port && port !== '5000';
+
+    // Same-origin /api for Express and Docker-hosted environments (e.g. :80, :5000, :8080, :8081)
     return {
       useRemote: true,
-      baseUrl: isLocalSeparateFrontend ? 'http://localhost:5000/api' : '/api'
+      baseUrl: '/api'
     };
   }
 
