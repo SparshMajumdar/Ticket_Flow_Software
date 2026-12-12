@@ -10,6 +10,25 @@ const CustomerPortal = (function() {
 
   function init() {
     setupEventListeners();
+    populateStaffOptions();
+  }
+
+  async function populateStaffOptions() {
+    const selectEl = document.getElementById('ticketAssignee');
+    if (!selectEl) return;
+
+    try {
+      const staffMembers = await Api.getStaffMembers();
+      selectEl.innerHTML = '<option value="">Unassigned (Auto-Route to Triage Queue)</option>';
+      staffMembers.forEach((s) => {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = `${s.name} (${s.role})`;
+        selectEl.appendChild(opt);
+      });
+    } catch (err) {
+      console.warn('Unable to load staff options for ticket form', err);
+    }
   }
 
   function setupEventListeners() {
@@ -99,6 +118,7 @@ const CustomerPortal = (function() {
     const subjectEl = document.getElementById('ticketSubject');
     const categoryEl = document.getElementById('ticketCategory');
     const priorityEl = document.getElementById('ticketPriority');
+    const assigneeEl = document.getElementById('ticketAssignee');
     const descriptionEl = document.getElementById('ticketDescription');
     const formEl = document.getElementById('newTicketForm');
     const submitBtn = formEl ? formEl.querySelector('button[type="submit"]') : null;
@@ -106,6 +126,7 @@ const CustomerPortal = (function() {
     const subject = subjectEl.value.trim();
     const category = categoryEl.value;
     const priority = priorityEl.value;
+    const assignedEmployeeId = assigneeEl ? assigneeEl.value : '';
     const description = descriptionEl.value.trim();
 
     if (!subject || !description) {
@@ -126,6 +147,7 @@ const CustomerPortal = (function() {
         category,
         priority,
         description,
+        assignedEmployeeId: assignedEmployeeId || null,
         customer: currentUser,
         attachments: [...pendingAttachments]
       });

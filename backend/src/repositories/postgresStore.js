@@ -360,7 +360,7 @@ function createPostgresStore(db = postgres) {
       return hydrated[0] || null;
     },
 
-    async createTicket({ subject, description, category, priority, customer, attachments }) {
+    async createTicket({ subject, description, category, priority, customer, attachments, assignedEmployeeId }) {
       const finalPriority = priority || 'Medium';
       if (!ALLOWED_PRIORITIES.includes(finalPriority)) {
         throw createHttpError(400, `Invalid priority. Allowed values: ${ALLOWED_PRIORITIES.join(', ')}`);
@@ -377,22 +377,37 @@ function createPostgresStore(db = postgres) {
 
       try {
         const ticketId = await db.withTransaction(async (client) => {
+          let staffUser = null;
+          if (assignedEmployeeId) {
+            const staffRes = await client.query(
+              `SELECT id, name
+               FROM users
+               WHERE id = $1 AND role = 'staff'
+               LIMIT 1`,
+              [assignedEmployeeId]
+            );
+            staffUser = staffRes.rows[0] || null;
+          }
+
           const seqRes = await client.query("SELECT nextval('ticket_number_seq') AS seq");
           const nextTicketId = `SF-${seqRes.rows[0].seq}`;
+          const initialStatus = staffUser ? 'Assigned' : 'Open';
 
           await client.query(
             `INSERT INTO tickets (
                id, subject, description, category, priority, status,
                customer_id, assigned_employee_id, sla_deadline, created_at, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, 'Open', $6, NULL, $7, $8, $8)`,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
             [
               nextTicketId,
               String(subject).trim(),
               String(description).trim(),
               finalCategory,
               finalPriority,
+              initialStatus,
               customer.id,
+              staffUser ? staffUser.id : null,
               deadlineIso,
               nowIso
             ]
@@ -427,6 +442,20 @@ function createPostgresStore(db = postgres) {
               nowIso
             ]
           );
+
+          if (staffUser) {
+            await client.query(
+              `INSERT INTO ticket_history (id, ticket_id, action, actor_name, details, created_at)
+               VALUES ($1, $2, 'ASSIGNED', $3, $4, $5)`,
+              [
+                generateId('h'),
+                nextTicketId,
+                customer.name,
+                `Assigned to ${staffUser.name}`,
+                nowIso
+              ]
+            );
+          }
 
           await client.query(
             `INSERT INTO notifications (

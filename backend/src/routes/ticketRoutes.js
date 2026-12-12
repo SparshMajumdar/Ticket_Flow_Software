@@ -72,7 +72,7 @@ function createTicketRouter(store) {
   // POST /api/tickets
   router.post('/', async (req, res, next) => {
     try {
-      const { subject, description, category, priority, attachments } = req.body || {};
+      const { subject, description, category, priority, attachments, assignedEmployeeId } = req.body || {};
       if (!subject || !description) {
         return res.status(400).json({
           success: false,
@@ -96,7 +96,8 @@ function createTicketRouter(store) {
         category,
         priority,
         customer: req.user,
-        attachments
+        attachments,
+        assignedEmployeeId: assignedEmployeeId || null
       });
 
       return res.status(201).json(formatTicketForUser(created, req.user));

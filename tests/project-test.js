@@ -300,3 +300,12 @@ test("Api configures same-origin /api for Docker ports (8080/8081) and preserves
     const savedCustomers = JSON.parse(ghPages.storage.get("supportflow_customers_v1"));
     assert.ok(savedCustomers.some((c) => c.email === "pages@example.com"));
 });
+
+test("Modal CSS makes .modal-backdrop.open visible and index.html includes ticketAssignee field", () => {
+    const css = fs.readFileSync(path.join(projectRoot, "frontend/css/style.css"), "utf8");
+    assert.match(css, /\.modal-backdrop\.open[\s\S]*?visibility:\s*visible;/, ".modal-backdrop.open must set visibility: visible");
+
+    const indexHtml = fs.readFileSync(path.join(projectRoot, "frontend/index.html"), "utf8");
+    assert.match(indexHtml, /id="newTicketModal"/, "newTicketModal must exist");
+    assert.match(indexHtml, /id="ticketAssignee"/, "ticketAssignee select must exist in newTicketForm");
+});

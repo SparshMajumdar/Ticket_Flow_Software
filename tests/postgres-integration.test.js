@@ -267,11 +267,28 @@ test(
       assert.equal(dbTicketRes.rows[0].customer_id, priyaId);
       assert.equal(dbTicketRes.rows[0].status, "Open");
 
+      // 6b. Ticket creation with optional direct staff assignment
+      const directAssignTicket = await client.request("/api/tickets", {
+        method: "POST",
+        token: priyaToken,
+        body: {
+          subject: "Direct staff assignment PG ticket",
+          description: "Created with assignedEmployeeId",
+          category: "API & Webhooks",
+          priority: "Medium",
+          assignedEmployeeId: "emp_0214"
+        }
+      });
+      assert.equal(directAssignTicket.status, 201);
+      assert.equal(directAssignTicket.data.status, "Assigned");
+      assert.equal(directAssignTicket.data.assignedEmployee.id, "emp_0214");
+      assert.ok(directAssignTicket.data.history.some((h) => h.action === "ASSIGNED"));
+
       // 7. Ticket retrieval & customer isolation
       const priyaTickets = await client.request("/api/tickets", { token: priyaToken });
       assert.equal(priyaTickets.status, 200);
-      assert.equal(priyaTickets.data.length, 1);
-      assert.equal(priyaTickets.data[0].id, createdTicketId);
+      assert.equal(priyaTickets.data.length, 2);
+      assert.ok(priyaTickets.data.some((t) => t.id === createdTicketId));
 
       const forbiddenRes = await client.request("/api/tickets/SF-8488", { token: priyaToken });
       assert.equal(forbiddenRes.status, 403);
@@ -353,12 +370,12 @@ test(
       // 14. Dashboard metrics
       const staffMetrics = await client.request("/api/tickets/metrics", { token: staffToken });
       assert.equal(staffMetrics.status, 200);
-      assert.equal(staffMetrics.data.total, 6);
+      assert.equal(staffMetrics.data.total, 7);
       assert.ok(staffMetrics.data.escalated >= 2);
 
       const priyaMetrics = await client.request("/api/tickets/metrics", { token: priyaToken });
       assert.equal(priyaMetrics.status, 200);
-      assert.equal(priyaMetrics.data.total, 1);
+      assert.equal(priyaMetrics.data.total, 2);
 
       // 15. Persistence after backend restart (pool + app + idempotent seed re-run)
       await postgres.closePool();

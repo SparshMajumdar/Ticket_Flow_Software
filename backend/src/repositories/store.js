@@ -110,11 +110,34 @@ function createMemoryStore() {
       return ticket ? calculateSla(ticket) : null;
     },
 
-    async createTicket({ subject, description, category, priority, customer, attachments }) {
+    async createTicket({ subject, description, category, priority, customer, attachments, assignedEmployeeId }) {
       const id = `SF-${ticketSequence++}`;
       const slaMinutes = getSlaMinutesForPriority(priority);
       const nowIso = new Date().toISOString();
       const deadlineIso = new Date(Date.now() + slaMinutes * 60 * 1000).toISOString();
+      const staffUser = assignedEmployeeId
+        ? users.find(u => u.id === assignedEmployeeId && u.role === 'staff')
+        : null;
+
+      const history = [
+        {
+          id: `h_${Date.now()}`,
+          action: 'CREATED',
+          user: customer.name,
+          details: `Ticket submitted with priority ${priority || 'Medium'}`,
+          timestamp: nowIso
+        }
+      ];
+
+      if (staffUser) {
+        history.push({
+          id: `h_${Date.now()}_assign`,
+          action: 'ASSIGNED',
+          user: customer.name,
+          details: `Assigned to ${staffUser.name}`,
+          timestamp: nowIso
+        });
+      }
 
       const newTicket = {
         id,
@@ -122,14 +145,16 @@ function createMemoryStore() {
         description: String(description).trim(),
         category: category || 'General',
         priority: priority || 'Medium',
-        status: 'Open',
+        status: staffUser ? 'Assigned' : 'Open',
         customer: {
           id: customer.id,
           name: customer.name,
           email: customer.email,
           company: customer.company || 'Enterprise Partner'
         },
-        assignedEmployee: null,
+        assignedEmployee: staffUser
+          ? { id: staffUser.id, name: staffUser.name, role: staffUser.jobTitle || 'Support Staff' }
+          : null,
         sla: {
           deadline: deadlineIso,
           minutesRemaining: slaMinutes,
@@ -137,15 +162,7 @@ function createMemoryStore() {
         },
         attachments: Array.isArray(attachments) ? attachments : [],
         comments: [],
-        history: [
-          {
-            id: `h_${Date.now()}`,
-            action: 'CREATED',
-            user: customer.name,
-            details: `Ticket submitted with priority ${priority || 'Medium'}`,
-            timestamp: nowIso
-          }
-        ],
+        history,
         createdAt: nowIso,
         updatedAt: nowIso
       };
