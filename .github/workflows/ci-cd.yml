@@ -243,72 +243,122 @@ jobs:
   deploy-oracle-linux:
     name: Deploy to Oracle Linux WSL
 
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
 
     needs:
       - docker-publish
 
     runs-on: [self-hosted, Linux, X64, oracle-linux, wsl, production]
 
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
 
       # ---------------------------------------------------------------------
-      # STEP 1: Pull the latest image
+      # STEP 1: Checkout the latest GitHub repository
       # ---------------------------------------------------------------------
-      - name: Pull latest Docker image
+      - name: Checkout latest repository
+        uses: actions/checkout@v4
+
+      # ---------------------------------------------------------------------
+      # STEP 2: Synchronize deployment configuration
+      # ---------------------------------------------------------------------
+      - name: Sync Docker Compose and database schema
+        run: |
+          set -e
+
+          echo "Synchronizing deployment configuration..."
+
+          mkdir -p /opt/supportflow/backend/db
+
+          cp docker-compose.yml /opt/supportflow/docker-compose.yml
+
+          cp backend/db/schema.sql /opt/supportflow/backend/db/schema.sql
+
+          echo "Docker Compose and database schema synchronized."
+
+      # ---------------------------------------------------------------------
+      # STEP 3: Verify production environment
+      # ---------------------------------------------------------------------
+      - name: Verify production environment
         run: |
           set -e
           cd /opt/supportflow
 
-          echo "Pulling latest SupportFlow image..."
+          if [ ! -f .env ]; then
+            echo "ERROR: Production .env file is missing!"
+            exit 1
+          fi
+
+          chmod 600 .env
+
+          echo "Production environment file exists."
+
+      # ---------------------------------------------------------------------
+      # STEP 4: Validate Docker Compose configuration
+      # ---------------------------------------------------------------------
+      - name: Validate Docker Compose
+        run: |
+          set -e
+          cd /opt/supportflow
+
+          docker compose config --quiet
+
+          echo "Docker Compose configuration is valid."
+
+          echo "Configured services:"
+          docker compose config --services
+
+      # ---------------------------------------------------------------------
+      # STEP 5: Pull latest Docker images
+      # ---------------------------------------------------------------------
+      - name: Pull Docker images
+        run: |
+          set -e
+          cd /opt/supportflow
+
+          echo "Pulling SupportFlow and PostgreSQL images..."
+
           docker compose pull
 
       # ---------------------------------------------------------------------
-      # STEP 2: Remove the old container
+      # STEP 6: Deploy complete application stack
       # ---------------------------------------------------------------------
-      - name: Remove existing SupportFlow container
-        run: |
-          echo "Removing old SupportFlow container if it exists..."
-
-          docker rm -f supportflow-ticket-flow-web || true
-
-      # ---------------------------------------------------------------------
-      # STEP 3: Start the new container
-      # ---------------------------------------------------------------------
-      - name: Deploy updated SupportFlow container
+      - name: Deploy SupportFlow stack
         run: |
           set -e
           cd /opt/supportflow
 
-          echo "Starting updated SupportFlow container..."
-          docker compose up -d --remove-orphans
+          echo "Starting SupportFlow application and PostgreSQL..."
+
+          docker compose up -d --no-build --remove-orphans
 
       # ---------------------------------------------------------------------
-      # STEP 4: Verify deployment health
+      # STEP 7: Verify PostgreSQL health
       # ---------------------------------------------------------------------
-      - name: Verify deployment health
+      - name: Verify PostgreSQL health
         run: |
           set -e
 
-          CONTAINER="supportflow-ticket-flow-web"
+          CONTAINER="supportflow-postgres"
 
-          echo "Waiting for SupportFlow health check..."
+          echo "Waiting for PostgreSQL..."
 
-          for i in {1..12}; do
+          for i in {1..15}; do
 
-            STATUS=$(docker inspect --format='{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo "starting")
+            STATUS=$(docker inspect \
+              --format='{{.State.Health.Status}}' \
+              "$CONTAINER" 2>/dev/null || echo "starting")
 
-            echo "Health status: $STATUS"
+            echo "PostgreSQL status: $STATUS"
 
             if [ "$STATUS" = "healthy" ]; then
-              echo "SupportFlow deployment successful!"
+              echo "PostgreSQL is healthy!"
               exit 0
             fi
 
             if [ "$STATUS" = "unhealthy" ]; then
-              echo "Container is unhealthy. Displaying logs..."
+              echo "PostgreSQL is unhealthy."
               docker logs --tail=50 "$CONTAINER"
               exit 1
             fi
@@ -316,16 +366,55 @@ jobs:
             sleep 5
           done
 
-          echo "Health check timed out."
+          echo "PostgreSQL health check timed out."
           docker logs --tail=50 "$CONTAINER"
           exit 1
 
       # ---------------------------------------------------------------------
-      # STEP 5: Deployment summary
+      # STEP 8: Verify application health
+      # ---------------------------------------------------------------------
+      - name: Verify application health
+        run: |
+          set -e
+
+          CONTAINER="supportflow-ticket-flow-web"
+
+          echo "Waiting for SupportFlow application..."
+
+          for i in {1..15}; do
+
+            STATUS=$(docker inspect \
+              --format='{{.State.Health.Status}}' \
+              "$CONTAINER" 2>/dev/null || echo "starting")
+
+            echo "Application status: $STATUS"
+
+            if [ "$STATUS" = "healthy" ]; then
+              echo "SupportFlow deployment successful!"
+              exit 0
+            fi
+
+            if [ "$STATUS" = "unhealthy" ]; then
+              echo "Application is unhealthy."
+              docker logs --tail=50 "$CONTAINER"
+              exit 1
+            fi
+
+            sleep 5
+          done
+
+          echo "Application health check timed out."
+          docker logs --tail=50 "$CONTAINER"
+          exit 1
+
+      # ---------------------------------------------------------------------
+      # STEP 9: Deployment summary
       # ---------------------------------------------------------------------
       - name: Deployment summary
         run: |
           echo "### Oracle Linux Deployment Successful!" >> $GITHUB_STEP_SUMMARY
-          echo "- Container: supportflow-ticket-flow-web" >> $GITHUB_STEP_SUMMARY
-          echo "- Image: ghcr.io/sparshmajumdar/ticket-flow-system:latest" >> $GITHUB_STEP_SUMMARY
+          echo "- Application: supportflow-ticket-flow-web" >> $GITHUB_STEP_SUMMARY
+          echo "- Database: supportflow-postgres" >> $GITHUB_STEP_SUMMARY
+          echo "- Application Image: ghcr.io/sparshmajumdar/ticket-flow-system:latest" >> $GITHUB_STEP_SUMMARY
+          echo "- Database Image: postgres:16-alpine" >> $GITHUB_STEP_SUMMARY
           echo "- Deployment: Docker Compose" >> $GITHUB_STEP_SUMMARY
