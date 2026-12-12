@@ -75,6 +75,7 @@ function createMemoryStore() {
 
       notifications.unshift({
         id: `notif_${Date.now()}`,
+        userId: newCustomer.id,
         category: 'status',
         urgent: false,
         unread: true,
@@ -89,7 +90,7 @@ function createMemoryStore() {
 
     async updateUserPassword(email, passwordHash) {
       const normalizedEmail = String(email).trim().toLowerCase();
-      const user = users.find(u => u.email.toLowerCase() === normalizedEmail);
+      const user = users.find(u => u.email.toLowerCase() === normalizedEmail && u.role === 'customer');
       if (!user) return false;
       user.passwordHash = passwordHash;
       return true;
@@ -289,15 +290,42 @@ function createMemoryStore() {
     },
 
     // --- Notifications ---
-    async listNotifications() {
-      return notifications.map(n => ({ ...n }));
+    async listNotifications({ userId, role } = {}) {
+      if (role === 'customer' && userId) {
+        const customerTicketIds = new Set(
+          tickets.filter(t => t.customer && t.customer.id === userId).map(t => t.id)
+        );
+        return notifications
+          .filter(n =>
+            (n.userId === userId) ||
+            (n.ticketId && customerTicketIds.has(n.ticketId) && n.category !== 'mentions')
+          )
+          .map(({ userId: _uid, ...rest }) => ({ ...rest }));
+      }
+      return notifications.map(({ userId: _uid, ...rest }) => ({ ...rest }));
     },
 
-    async markAllNotificationsRead() {
+    async markAllNotificationsRead({ userId, role } = {}) {
+      if (role === 'customer' && userId) {
+        const customerTicketIds = new Set(
+          tickets.filter(t => t.customer && t.customer.id === userId).map(t => t.id)
+        );
+        for (let i = 0; i < notifications.length; i++) {
+          const n = notifications[i];
+          if (
+            (n.userId === userId) ||
+            (n.ticketId && customerTicketIds.has(n.ticketId) && n.category !== 'mentions')
+          ) {
+            n.unread = false;
+          }
+        }
+        return this.listNotifications({ userId, role });
+      }
+
       for (let i = 0; i < notifications.length; i++) {
         notifications[i].unread = false;
       }
-      return notifications.map(n => ({ ...n }));
+      return this.listNotifications({ userId, role });
     }
   };
 }

@@ -145,7 +145,14 @@ function createAuthRouter(store) {
       }
 
       const passwordHash = await bcrypt.hash(String(newPassword), 8);
-      await store.updateUserPassword(email, passwordHash);
+      const updated = await store.updateUserPassword(email, passwordHash);
+
+      if (!updated) {
+        return res.status(404).json({
+          success: false,
+          message: 'No customer account found with that email address.'
+        });
+      }
 
       return res.json({
         success: true,
@@ -217,11 +224,24 @@ function createAuthRouter(store) {
   });
 
   // GET /api/auth/me - Current Authenticated User
-  router.get('/me', authenticateToken, async (req, res) => {
-    return res.json({
-      success: true,
-      user: req.user
-    });
+  router.get('/me', authenticateToken, async (req, res, next) => {
+    try {
+      if (typeof store.findUserById === 'function') {
+        const dbUser = await store.findUserById(req.user.id);
+        if (!dbUser) {
+          return res.status(401).json({
+            success: false,
+            message: 'Session expired or user no longer exists. Please sign in again.'
+          });
+        }
+      }
+      return res.json({
+        success: true,
+        user: req.user
+      });
+    } catch (err) {
+      return next(err);
+    }
   });
 
   // GET /api/auth/staff - List Staff Roster for Assignment Controls

@@ -360,3 +360,69 @@ test("Password reset, status lifecycle, customer isolation, and DB error sanitiz
   assert.equal(errRes.data.success, false);
   assert.equal(errRes.data.message, "Internal server error");
 });
+
+test("Stale JWT user validation, customer ticket closure rules, reset-password 404, and scoped customer notifications", async () => {
+  const { signAuthToken } = require("../backend/src/middleware/auth");
+  const client = createTestClient();
+
+  // Stale JWT for a user not in store must be rejected on /api/auth/me and POST /api/tickets
+  const staleToken = signAuthToken({
+    id: "usr_missing_9999",
+    email: "ghost@example.com",
+    name: "Ghost User",
+    role: "customer",
+    company: "GhostCo",
+    avatarText: "GU"
+  });
+  const staleMe = await client.request("/api/auth/me", { token: staleToken });
+  assert.equal(staleMe.status, 401);
+
+  const staleCreate = await client.request("/api/tickets", {
+    method: "POST",
+    token: staleToken,
+    body: { subject: "Should fail", description: "Stale session user" }
+  });
+  assert.equal(staleCreate.status, 401);
+
+  // Unknown or staff email reset-password returns 404
+  const resetUnknown = await client.request("/api/auth/reset-password", {
+    method: "POST",
+    body: { email: "nonexistent@example.com", newPassword: "newpassword123" }
+  });
+  assert.equal(resetUnknown.status, 404);
+
+  const resetStaff = await client.request("/api/auth/reset-password", {
+    method: "POST",
+    body: { email: "marcus@supportflow.internal", newPassword: "newpassword123" }
+  });
+  assert.equal(resetStaff.status, 404);
+
+  // Customer can close their own Resolved ticket, but not an Open ticket
+  const sarahLogin = await client.request("/api/auth/login", {
+    method: "POST",
+    body: { email: "sarah@acme.com", password: "password123" }
+  });
+  const sarahToken = sarahLogin.data.token;
+
+  const closeOpen = await client.request("/api/tickets/SF-8490/status", {
+    method: "PATCH",
+    token: sarahToken,
+    body: { status: "Closed" }
+  });
+  assert.equal(closeOpen.status, 403);
+
+  const closeResolved = await client.request("/api/tickets/SF-8495/status", {
+    method: "PATCH",
+    token: sarahToken,
+    body: { status: "Closed" }
+  });
+  assert.equal(closeResolved.status, 200);
+  assert.equal(closeResolved.data.status, "Closed");
+
+  // Customer notifications exclude other customers' tickets and internal mentions
+  const sarahNotifs = await client.request("/api/notifications", { token: sarahToken });
+  assert.equal(sarahNotifs.status, 200);
+  assert.equal(sarahNotifs.data.some((n) => n.ticketId === "SF-8492"), false);
+  assert.equal(sarahNotifs.data.some((n) => n.category === "mentions"), false);
+  assert.ok(sarahNotifs.data.some((n) => n.ticketId === "SF-8488"));
+});
