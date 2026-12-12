@@ -284,7 +284,7 @@ function createPostgresStore(db = postgres) {
       const result = await db.query(
         `UPDATE users
          SET password_hash = $1, updated_at = NOW()
-         WHERE LOWER(email) = $2`,
+         WHERE LOWER(email) = $2 AND role = 'customer'`,
         [passwordHash, normalizedEmail]
       );
       return result.rowCount > 0;
@@ -428,6 +428,22 @@ function createPostgresStore(db = postgres) {
             ]
           );
 
+          await client.query(
+            `INSERT INTO notifications (
+               id, user_id, category, urgent, unread, title, message, ticket_id, created_at
+             )
+             VALUES ($1, $2, 'status', $3, TRUE, $4, $5, $6, $7)`,
+            [
+              generateId('notif'),
+              customer.id,
+              finalPriority === 'Critical',
+              `Ticket #${nextTicketId} Submitted`,
+              `${String(subject).trim()} (${finalPriority} priority)`,
+              nextTicketId,
+              nowIso
+            ]
+          );
+
           return nextTicketId;
         });
 
@@ -443,7 +459,7 @@ function createPostgresStore(db = postgres) {
     async updateTicketStatus(id, newStatus, actor) {
       const updated = await db.withTransaction(async (client) => {
         const existingRes = await client.query(
-          'SELECT id, status FROM tickets WHERE id = $1 FOR UPDATE',
+          'SELECT id, status, customer_id FROM tickets WHERE id = $1 FOR UPDATE',
           [id]
         );
         if (existingRes.rowCount === 0) {
@@ -451,6 +467,7 @@ function createPostgresStore(db = postgres) {
         }
 
         const oldStatus = existingRes.rows[0].status;
+        const customerId = existingRes.rows[0].customer_id;
         const nowIso = new Date().toISOString();
 
         await client.query(
@@ -466,6 +483,21 @@ function createPostgresStore(db = postgres) {
             id,
             actor.name,
             `Status updated from ${oldStatus} to ${newStatus}`,
+            nowIso
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO notifications (
+             id, user_id, category, urgent, unread, title, message, ticket_id, created_at
+           )
+           VALUES ($1, $2, 'status', FALSE, TRUE, $3, $4, $5, $6)`,
+          [
+            generateId('notif'),
+            customerId,
+            `Ticket #${id} marked as ${newStatus}`,
+            `${actor.name} updated status from ${oldStatus} to ${newStatus}.`,
+            id,
             nowIso
           ]
         );
@@ -533,13 +565,14 @@ function createPostgresStore(db = postgres) {
     async escalateTicket(id, actor) {
       const updated = await db.withTransaction(async (client) => {
         const existingRes = await client.query(
-          'SELECT id FROM tickets WHERE id = $1 FOR UPDATE',
+          'SELECT id, customer_id FROM tickets WHERE id = $1 FOR UPDATE',
           [id]
         );
         if (existingRes.rowCount === 0) {
           return false;
         }
 
+        const customerId = existingRes.rows[0].customer_id;
         const nowIso = new Date().toISOString();
 
         await client.query(
@@ -557,6 +590,21 @@ function createPostgresStore(db = postgres) {
             id,
             actor.name,
             'Ticket escalated: priority elevated to Critical and flagged for supervisor triage.',
+            nowIso
+          ]
+        );
+
+        await client.query(
+          `INSERT INTO notifications (
+             id, user_id, category, urgent, unread, title, message, ticket_id, created_at
+           )
+           VALUES ($1, $2, 'sla', TRUE, TRUE, $3, $4, $5, $6)`,
+          [
+            generateId('notif'),
+            customerId,
+            `SLA Escalation: Ticket #${id}`,
+            `Priority elevated to Critical by ${actor.name} for immediate triage.`,
+            id,
             nowIso
           ]
         );
@@ -684,7 +732,20 @@ function createPostgresStore(db = postgres) {
     },
 
     // --- Notifications ---
-    async listNotifications() {
+    async listNotifications({ userId, role } = {}) {
+      if (role === 'customer' && userId) {
+        const result = await db.query(
+          `SELECT n.id, n.category, n.urgent, n.unread, n.title, n.message, n.ticket_id, n.created_at
+           FROM notifications n
+           LEFT JOIN tickets t ON t.id = n.ticket_id
+           WHERE n.user_id = $1
+              OR (t.customer_id = $1 AND n.category <> 'mentions')
+           ORDER BY n.created_at DESC, n.id ASC`,
+          [userId]
+        );
+        return result.rows.map(mapNotificationRow);
+      }
+
       const result = await db.query(
         `SELECT id, category, urgent, unread, title, message, ticket_id, created_at
          FROM notifications
@@ -693,13 +754,31 @@ function createPostgresStore(db = postgres) {
       return result.rows.map(mapNotificationRow);
     },
 
-    async markAllNotificationsRead() {
+    async markAllNotificationsRead({ userId, role } = {}) {
+      if (role === 'customer' && userId) {
+        await db.query(
+          `UPDATE notifications n
+           SET unread = FALSE
+           WHERE n.unread = TRUE
+             AND (
+               n.user_id = $1
+               OR EXISTS (
+                 SELECT 1 FROM tickets t
+                 WHERE t.id = n.ticket_id AND t.customer_id = $1
+               )
+             )
+             AND n.category <> 'mentions'`,
+          [userId]
+        );
+        return this.listNotifications({ userId, role });
+      }
+
       await db.query(
         `UPDATE notifications
          SET unread = FALSE
          WHERE unread = TRUE`
       );
-      return this.listNotifications();
+      return this.listNotifications({ userId, role });
     }
   };
 }

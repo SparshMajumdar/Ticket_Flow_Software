@@ -80,6 +80,16 @@ function createTicketRouter(store) {
         });
       }
 
+      if (typeof store.findUserById === 'function') {
+        const customerRecord = await store.findUserById(req.user.id);
+        if (!customerRecord) {
+          return res.status(401).json({
+            success: false,
+            message: 'Session user no longer exists. Please sign in again.'
+          });
+        }
+      }
+
       const created = await store.createTicket({
         subject,
         description,
@@ -115,7 +125,7 @@ function createTicketRouter(store) {
         if (existing.customer?.id !== req.user.id) {
           return res.status(403).json({ success: false, message: 'Forbidden.' });
         }
-        if (status !== 'Closed') {
+        if (status !== 'Closed' || existing.status !== 'Resolved') {
           return res.status(403).json({
             success: false,
             message: 'Customers can only close resolved tickets.'

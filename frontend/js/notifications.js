@@ -84,7 +84,7 @@ const NotificationsCenter = (function() {
       const icon = n.category === 'sla' ? 'crisis_alert' : (n.category === 'mentions' ? 'alternate_email' : 'notifications');
 
       return `
-        <div class="notif-card ${isUrgent ? 'urgent' : ''} ${isUnread ? 'unread' : ''}" onclick="NotificationsCenter.handleNotifClick('${n.ticketId}')" style="cursor: pointer;">
+        <div class="notif-card ${isUrgent ? 'urgent' : ''} ${isUnread ? 'unread' : ''}" onclick="NotificationsCenter.handleNotifClick('${n.ticketId || ''}')" style="cursor: pointer;">
           <div style="width: 32px; height: 32px; border-radius: var(--radius-full); background: ${isUrgent ? 'var(--status-escalated)' : 'var(--color-primary)'}; color: #fff; display: flex; align-items: center; justify-content: center; shrink-0;">
             <span class="material-symbols-outlined text-[18px]">${icon}</span>
           </div>
@@ -102,15 +102,20 @@ const NotificationsCenter = (function() {
   }
 
   async function markAllAsRead() {
-    await Api.markAllNotificationsRead();
-    App.showToast('All notifications marked as read.');
-    await updateUnreadCount();
-    await renderDrawerNotifications();
+    try {
+      await Api.markAllNotificationsRead();
+      App.showToast('All notifications marked as read.');
+      await updateUnreadCount();
+      await renderDrawerNotifications();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to update notifications.');
+    }
   }
 
   function handleNotifClick(ticketId) {
     closeDrawer();
-    if (ticketId) {
+    if (ticketId && ticketId !== 'null') {
       if (App.getCurrentRole() === 'customer') {
         CustomerPortal.openTicketDetails(ticketId);
       } else {

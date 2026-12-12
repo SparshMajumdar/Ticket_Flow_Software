@@ -153,17 +153,18 @@ const Api = (function () {
 
   async function apiRequest(endpoint, options = {}) {
     const session = getSession();
+    const { skipAuth, skipAuthRedirect, ...fetchOptions } = options;
     const headers = {
       'Content-Type': 'application/json',
       ...(options.headers || {})
     };
 
-    if (session && session.token && !options.skipAuth) {
+    if (session && session.token && !skipAuth) {
       headers.Authorization = `Bearer ${session.token}`;
     }
 
     const response = await fetch(`${CONFIG.API_BASE_URL}${endpoint}`, {
-      ...options,
+      ...fetchOptions,
       headers
     });
 
@@ -174,7 +175,7 @@ const Api = (function () {
       data = null;
     }
 
-    if (response.status === 401 && !options.skipAuthRedirect) {
+    if (response.status === 401 && !skipAuthRedirect) {
       clearSession();
       if (typeof window !== 'undefined' && !window.location.pathname.endsWith('login.html') && !window.location.pathname.endsWith('staff-login.html')) {
         window.location.replace('login.html');
@@ -225,7 +226,7 @@ const Api = (function () {
     getActiveUser(role) {
       const session = getSession();
       if (session && session.user) {
-        if (!role || session.role === role) {
+        if (!role || session.role === role || CONFIG.USE_REMOTE_API) {
           return session.user;
         }
       }

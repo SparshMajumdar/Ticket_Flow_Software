@@ -9,7 +9,8 @@ function createNotificationRouter(store) {
   // GET /api/notifications
   router.get('/', async (req, res, next) => {
     try {
-      const notifications = await store.listNotifications();
+      const scope = { userId: req.user.id, role: req.user.role };
+      const notifications = await store.listNotifications(scope);
       return res.json(notifications);
     } catch (err) {
       return next(err);
@@ -19,7 +20,8 @@ function createNotificationRouter(store) {
   // PATCH /api/notifications/read-all
   router.patch('/read-all', async (req, res, next) => {
     try {
-      const updated = await store.markAllNotificationsRead();
+      const scope = { userId: req.user.id, role: req.user.role };
+      const updated = await store.markAllNotificationsRead(scope);
       return res.json(updated);
     } catch (err) {
       return next(err);

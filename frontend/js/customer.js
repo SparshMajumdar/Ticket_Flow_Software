@@ -96,10 +96,17 @@ const CustomerPortal = (function() {
 
   async function handleTicketSubmit(e) {
     e.preventDefault();
-    const subject = document.getElementById('ticketSubject').value.trim();
-    const category = document.getElementById('ticketCategory').value;
-    const priority = document.getElementById('ticketPriority').value;
-    const description = document.getElementById('ticketDescription').value.trim();
+    const subjectEl = document.getElementById('ticketSubject');
+    const categoryEl = document.getElementById('ticketCategory');
+    const priorityEl = document.getElementById('ticketPriority');
+    const descriptionEl = document.getElementById('ticketDescription');
+    const formEl = document.getElementById('newTicketForm');
+    const submitBtn = formEl ? formEl.querySelector('button[type="submit"]') : null;
+
+    const subject = subjectEl.value.trim();
+    const category = categoryEl.value;
+    const priority = priorityEl.value;
+    const description = descriptionEl.value.trim();
 
     if (!subject || !description) {
       App.showToast('Please fill in both the subject and description.');
@@ -107,6 +114,11 @@ const CustomerPortal = (function() {
     }
 
     const currentUser = Api.getActiveUser('customer');
+    const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<span>Submitting...</span>';
+    }
 
     try {
       const newTicket = await Api.createTicket({
@@ -119,7 +131,7 @@ const CustomerPortal = (function() {
       });
 
       // Reset form
-      document.getElementById('newTicketForm').reset();
+      if (formEl) formEl.reset();
       pendingAttachments = [];
       renderPendingAttachments();
 
@@ -127,11 +139,19 @@ const CustomerPortal = (function() {
       App.closeModal('newTicketModal');
       App.showToast(`Ticket #${newTicket.id} submitted successfully!`);
 
-      // Refresh tickets
+      // Refresh tickets & notifications badge
       await renderCustomerTickets();
+      if (typeof NotificationsCenter !== 'undefined' && NotificationsCenter.updateUnreadCount) {
+        await NotificationsCenter.updateUnreadCount();
+      }
     } catch (err) {
       console.error(err);
-      App.showToast('Failed to create ticket. Please try again.');
+      App.showToast((err && err.message) || 'Failed to create ticket. Please try again.');
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalBtnHtml;
+      }
     }
   }
 
@@ -139,11 +159,34 @@ const CustomerPortal = (function() {
     const listEl = document.getElementById('customerTicketList');
     if (!listEl) return;
 
-    const tickets = await Api.getTickets();
+    let tickets = [];
+    try {
+      tickets = await Api.getTickets();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to load tickets.');
+      return;
+    }
+
     const currentUser = Api.getActiveUser('customer');
 
     // Filter tickets belonging to customer
-    let filtered = tickets.filter(t => t.customer && t.customer.id === currentUser.id);
+    const customerTickets = tickets.filter(t => t.customer && t.customer.id === currentUser.id);
+
+    // Update customer active/resolved metrics from full customer ticket set (not filtered/search subset)
+    let activeCount = 0;
+    let resolvedCount = 0;
+    for (let i = 0; i < customerTickets.length; i++) {
+      const st = customerTickets[i].status;
+      if (st !== 'Closed' && st !== 'Resolved') activeCount++;
+      if (st === 'Resolved') resolvedCount++;
+    }
+    const metricActive = document.getElementById('custMetricActive');
+    const metricResolved = document.getElementById('custMetricResolved');
+    if (metricActive) metricActive.textContent = activeCount;
+    if (metricResolved) metricResolved.textContent = resolvedCount;
+
+    let filtered = customerTickets;
 
     // Apply status filter
     if (currentFilter !== 'all') {
@@ -164,19 +207,6 @@ const CustomerPortal = (function() {
         t.category.toLowerCase().includes(searchQuery)
       );
     }
-
-    // Update customer active metrics in a single pass
-    let activeCount = 0;
-    let resolvedCount = 0;
-    for (let i = 0; i < filtered.length; i++) {
-      const st = filtered[i].status;
-      if (st !== 'Closed' && st !== 'Resolved') activeCount++;
-      if (st === 'Resolved') resolvedCount++;
-    }
-    const metricActive = document.getElementById('custMetricActive');
-    const metricResolved = document.getElementById('custMetricResolved');
-    if (metricActive) metricActive.textContent = activeCount;
-    if (metricResolved) metricResolved.textContent = resolvedCount;
 
     if (filtered.length === 0) {
       listEl.innerHTML = `
@@ -235,7 +265,14 @@ const CustomerPortal = (function() {
   }
 
   async function openTicketDetails(ticketId) {
-    const ticket = await Api.getTicketById(ticketId);
+    let ticket;
+    try {
+      ticket = await Api.getTicketById(ticketId);
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Unable to load ticket details.');
+      return;
+    }
     if (!ticket) return;
 
     const modalBody = document.getElementById('ticketDetailsBody');
@@ -367,28 +404,44 @@ const CustomerPortal = (function() {
     const input = document.getElementById('customerReplyInput');
     if (!input) return;
     const text = input.value.trim();
-    if (!text) return;
+    if (!text) {
+      App.showToast('Please enter a message before sending.');
+      return;
+    }
 
     const currentUser = Api.getActiveUser('customer');
-    await Api.addComment(ticketId, {
-      author: currentUser.name,
-      authorRole: 'customer',
-      isInternal: false,
-      text: text
-    });
+    try {
+      await Api.addComment(ticketId, {
+        author: currentUser.name,
+        authorRole: 'customer',
+        isInternal: false,
+        text: text
+      });
 
-    input.value = '';
-    App.showToast('Reply added to discussion');
-    await openTicketDetails(ticketId);
-    await renderCustomerTickets();
+      input.value = '';
+      App.showToast('Reply added to discussion');
+      await openTicketDetails(ticketId);
+      await renderCustomerTickets();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to add reply.');
+    }
   }
 
   async function confirmResolution(ticketId) {
     const currentUser = Api.getActiveUser('customer');
-    await Api.updateStatus(ticketId, 'Closed', currentUser);
-    App.showToast(`Ticket #${ticketId} closed with resolution verified.`);
-    App.closeModal('ticketDetailsModal');
-    await renderCustomerTickets();
+    try {
+      await Api.updateStatus(ticketId, 'Closed', currentUser);
+      App.showToast(`Ticket #${ticketId} closed with resolution verified.`);
+      App.closeModal('ticketDetailsModal');
+      await renderCustomerTickets();
+      if (typeof NotificationsCenter !== 'undefined' && NotificationsCenter.updateUnreadCount) {
+        await NotificationsCenter.updateUnreadCount();
+      }
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to close ticket.');
+    }
   }
 
   function escapeHtml(str) {

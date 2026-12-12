@@ -807,7 +807,11 @@
           return;
         }
 
-        await Api.resetCustomerPassword(mail, newPass);
+        const result = await Api.resetCustomerPassword(mail, newPass);
+        if (result && result.success === false) {
+          showAlert(result.message || 'Unable to reset password.');
+          return;
+        }
         forgotPasswordModal.classList.remove('show');
         emailInput.value = mail;
         passwordInput.value = newPass;

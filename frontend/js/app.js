@@ -19,6 +19,9 @@ const App = (function() {
       try {
         await Api.fetchCurrentUser();
       } catch (err) {
+        if (err && err.status !== 401) {
+          showToast(err.message || 'Unable to connect to SupportFlow API.');
+        }
         return;
       }
     }
@@ -122,6 +125,7 @@ const App = (function() {
     const analyticsDesk = document.getElementById('analyticsDeskSection');
     const staffSubNav = document.getElementById('staffSubNav');
     const customerSubNav = document.getElementById('customerSubNav');
+    const customerQuickAction = document.getElementById('customerQuickAction');
 
     const menuUserName = document.getElementById('menuUserName');
     const menuUserEmail = document.getElementById('menuUserEmail');
@@ -132,7 +136,7 @@ const App = (function() {
 
       const user = Api.getActiveUser('customer');
       if (userNameText) userNameText.textContent = user.name;
-      if (userRoleText) userRoleText.textContent = `${user.company} (Customer)`;
+      if (userRoleText) userRoleText.textContent = `${user.company || 'SupportFlow'} (Customer)`;
       if (userAvatarText) userAvatarText.textContent = user.avatarText;
       if (menuUserName) menuUserName.textContent = user.name;
       if (menuUserEmail) menuUserEmail.textContent = user.email;
@@ -143,6 +147,7 @@ const App = (function() {
 
       if (customerSubNav) customerSubNav.style.display = 'flex';
       if (staffSubNav) staffSubNav.style.display = 'none';
+      if (customerQuickAction) customerQuickAction.style.display = 'block';
 
       CustomerPortal.renderCustomerTickets();
       if (notify) showToast('Switched to Customer Desk');
@@ -160,6 +165,7 @@ const App = (function() {
       if (customerDesk) customerDesk.style.display = 'none';
       if (customerSubNav) customerSubNav.style.display = 'none';
       if (staffSubNav) staffSubNav.style.display = 'flex';
+      if (customerQuickAction) customerQuickAction.style.display = 'none';
 
       setStaffView(currentStaffView, false);
       if (notify) showToast('Switched to Admin Operations Desk');

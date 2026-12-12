@@ -72,8 +72,16 @@ const AdminPortal = (function() {
     const listEl = document.getElementById('adminTicketList');
     if (!listEl) return;
 
-    const tickets = await Api.getTickets();
-    const metrics = await Api.getMetrics(tickets);
+    let tickets = [];
+    let metrics = null;
+    try {
+      tickets = await Api.getTickets();
+      metrics = await Api.getMetrics(tickets);
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to load ticket queue.');
+      return;
+    }
 
     // Update Top Operational Metric Cards in a single efficient pass
     const mActive = document.getElementById('adminMetricActive');
@@ -184,12 +192,20 @@ const AdminPortal = (function() {
 
   async function openTriageConsole(ticketId) {
     activeTicketId = ticketId;
-    const ticket = await Api.getTicketById(ticketId);
-    if (!ticket) return;
+    let ticket;
+    let staffMembers;
+    try {
+      ticket = await Api.getTicketById(ticketId);
+      if (!ticket) return;
+      staffMembers = await Api.getStaffMembers();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Unable to load ticket triage console.');
+      return;
+    }
 
     const modalBody = document.getElementById('adminConsoleBody');
     const modalTitle = document.getElementById('adminConsoleTitle');
-    const staffMembers = await Api.getStaffMembers();
 
     modalTitle.innerHTML = `Admin Triage Console: <span class="font-mono text-primary">#${ticket.id}</span>`;
 
@@ -219,6 +235,19 @@ const AdminPortal = (function() {
           Raised by <strong>${escapeHtml(ticket.customer.name)}</strong> (${escapeHtml(ticket.customer.company)} - ${escapeHtml(ticket.customer.email)})
         </p>
         <p style="font-size: 13px; color: var(--color-on-surface); background: #fff; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--color-border); white-space: pre-wrap;">${escapeHtml(ticket.description)}</p>
+        ${ticket.attachments && ticket.attachments.length > 0 ? `
+          <div style="margin-top: 8px;">
+            <div class="attachment-chips">
+              ${ticket.attachments.map(att => `
+                <div class="attachment-chip">
+                  <span class="material-symbols-outlined text-[14px]">description</span>
+                  <span>${escapeHtml(att.name)}</span>
+                  <span style="color: var(--color-outline);">(${escapeHtml(att.size)})</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
       </div>
 
       <!-- Quick Triage Controls Grid -->
@@ -230,7 +259,7 @@ const AdminPortal = (function() {
             <option value="" ${!ticket.assignedEmployee ? 'selected' : ''}>Unassigned</option>
             ${staffMembers.map(s => `
               <option value="${s.id}" ${ticket.assignedEmployee && ticket.assignedEmployee.id === s.id ? 'selected' : ''}>
-                ${s.name} (${s.role})
+                ${escapeHtml(s.name)} (${escapeHtml(s.role)})
               </option>
             `).join('')}
           </select>
@@ -357,53 +386,90 @@ const AdminPortal = (function() {
 
   async function changeAssignee(ticketId, employeeId) {
     const currentUser = Api.getActiveUser('staff');
-    await Api.assignTicket(ticketId, employeeId, currentUser);
-    App.showToast('Ticket assignee updated.');
-    await renderMasterQueue();
-    await openTriageConsole(ticketId);
+    try {
+      await Api.assignTicket(ticketId, employeeId, currentUser);
+      App.showToast('Ticket assignee updated.');
+      await renderMasterQueue();
+      await openTriageConsole(ticketId);
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to update assignee.');
+    }
   }
 
   async function changeStatus(ticketId, newStatus) {
     const currentUser = Api.getActiveUser('staff');
-    await Api.updateStatus(ticketId, newStatus, currentUser);
-    App.showToast(`Ticket status updated to ${newStatus}.`);
-    await renderMasterQueue();
-    await openTriageConsole(ticketId);
+    try {
+      await Api.updateStatus(ticketId, newStatus, currentUser);
+      App.showToast(`Ticket status updated to ${newStatus}.`);
+      await renderMasterQueue();
+      await openTriageConsole(ticketId);
+      if (typeof NotificationsCenter !== 'undefined' && NotificationsCenter.updateUnreadCount) {
+        await NotificationsCenter.updateUnreadCount();
+      }
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to update ticket status.');
+    }
   }
 
   async function escalateTicket(ticketId) {
     const currentUser = Api.getActiveUser('staff');
-    await Api.escalateTicket(ticketId, currentUser);
-    App.showToast(`Ticket #${ticketId} escalated! Priority elevated to Critical.`);
-    await renderMasterQueue();
-    await openTriageConsole(ticketId);
+    try {
+      await Api.escalateTicket(ticketId, currentUser);
+      App.showToast(`Ticket #${ticketId} escalated! Priority elevated to Critical.`);
+      await renderMasterQueue();
+      await openTriageConsole(ticketId);
+      if (typeof NotificationsCenter !== 'undefined' && NotificationsCenter.updateUnreadCount) {
+        await NotificationsCenter.updateUnreadCount();
+      }
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to escalate ticket.');
+    }
   }
 
   async function submitComment(ticketId) {
     const input = document.getElementById('adminReplyText');
     if (!input) return;
     const text = input.value.trim();
-    if (!text) return;
+    if (!text) {
+      App.showToast('Please enter a message before submitting.');
+      return;
+    }
 
     const isInternal = document.querySelector('input[name="replyType"]:checked')?.value === 'internal';
     const currentUser = Api.getActiveUser('staff');
 
-    await Api.addComment(ticketId, {
-      author: currentUser.name,
-      authorRole: 'agent',
-      isInternal: isInternal,
-      text: text
-    });
+    try {
+      await Api.addComment(ticketId, {
+        author: currentUser.name,
+        authorRole: 'agent',
+        isInternal: isInternal,
+        text: text
+      });
 
-    input.value = '';
-    App.showToast(isInternal ? 'Internal team note saved.' : 'Public reply dispatched.');
-    await openTriageConsole(ticketId);
-    await renderMasterQueue();
+      input.value = '';
+      App.showToast(isInternal ? 'Internal team note saved.' : 'Public reply dispatched.');
+      await openTriageConsole(ticketId);
+      await renderMasterQueue();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to post reply.');
+    }
   }
 
   async function renderAnalytics() {
-    const tickets = await Api.getTickets();
-    const metrics = await Api.getMetrics();
+    let tickets = [];
+    let metrics = null;
+    try {
+      tickets = await Api.getTickets();
+      metrics = await Api.getMetrics();
+    } catch (err) {
+      console.error(err);
+      App.showToast((err && err.message) || 'Failed to load analytics.');
+      return;
+    }
 
     // Fill overview numbers
     const totalEl = document.getElementById('anaTotal');
