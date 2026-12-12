@@ -179,6 +179,7 @@ function createTicketRouter(store) {
 
       const comment = await store.addTicketComment(req.params.id, {
         author: req.user.name,
+        authorId: req.user.id,
         authorRole,
         isInternal: internalFlag,
         text

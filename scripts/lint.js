@@ -34,6 +34,7 @@ const jsFiles = [
   'backend/src/db/postgres.js',
   'backend/src/db/seedData.js',
   'backend/src/repositories/store.js',
+  'backend/src/repositories/postgresStore.js',
   'backend/src/middleware/auth.js',
   'backend/src/routes/authRoutes.js',
   'backend/src/routes/ticketRoutes.js',
@@ -43,7 +44,8 @@ const jsFiles = [
   'scripts/build-check.js',
   'scripts/lint.js',
   'tests/project-test.js',
-  'tests/backend-api.test.js'
+  'tests/backend-api.test.js',
+  'tests/postgres-integration.test.js'
 ];
 
 for (const relPath of jsFiles) {

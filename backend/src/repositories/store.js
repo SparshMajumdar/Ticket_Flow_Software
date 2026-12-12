@@ -26,6 +26,8 @@ function createMemoryStore() {
   let ticketSequence = 8496;
 
   return {
+    dbClient: 'memory',
+
     // --- Users ---
     async findUserByEmail(email) {
       const normalized = String(email || '').trim().toLowerCase();
