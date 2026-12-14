@@ -154,19 +154,35 @@ test("seed state data contains valid initial tickets and users", () => {
 });
 
 test("Docker configuration files exist and contain valid directives", () => {
-    const dockerfilePath = path.join(projectRoot, "Dockerfile");
+    const frontendDockerfilePath = path.join(projectRoot, "frontend/Dockerfile");
+    const backendDockerfilePath = path.join(projectRoot, "backend/Dockerfile");
     const composePath = path.join(projectRoot, "docker-compose.yml");
+    const devComposePath = path.join(projectRoot, "docker-compose.dev.yml");
+    const rollbackPath = path.join(projectRoot, "scripts/rollback.sh");
 
-    assert.equal(fs.existsSync(dockerfilePath), true, "Dockerfile should exist");
+    assert.equal(fs.existsSync(frontendDockerfilePath), true, "frontend/Dockerfile should exist");
+    assert.equal(fs.existsSync(backendDockerfilePath), true, "backend/Dockerfile should exist");
     assert.equal(fs.existsSync(composePath), true, "docker-compose.yml should exist");
+    assert.equal(fs.existsSync(devComposePath), true, "docker-compose.dev.yml should exist");
+    assert.equal(fs.existsSync(rollbackPath), true, "scripts/rollback.sh should exist");
 
-    const dockerfileContent = fs.readFileSync(dockerfilePath, "utf8");
-    assert.match(dockerfileContent, /^FROM /m, "Dockerfile must define a base image");
-    assert.match(dockerfileContent, /^EXPOSE /m, "Dockerfile must expose a port");
-    assert.match(dockerfileContent, /^HEALTHCHECK /m, "Dockerfile must include a healthcheck");
+    const frontendDockerfile = fs.readFileSync(frontendDockerfilePath, "utf8");
+    assert.match(frontendDockerfile, /^FROM nginx:/m, "frontend/Dockerfile must use Nginx base image");
+    assert.match(frontendDockerfile, /^EXPOSE 80/m, "frontend/Dockerfile must expose port 80");
+    assert.match(frontendDockerfile, /^HEALTHCHECK /m, "frontend/Dockerfile must include a healthcheck");
+
+    const backendDockerfile = fs.readFileSync(backendDockerfilePath, "utf8");
+    assert.match(backendDockerfile, /^FROM node:/m, "backend/Dockerfile must use Node.js base image");
+    assert.match(backendDockerfile, /^USER node/m, "backend/Dockerfile must run as non-root node user");
+    assert.match(backendDockerfile, /^EXPOSE 5000/m, "backend/Dockerfile must expose port 5000");
+    assert.match(backendDockerfile, /^HEALTHCHECK /m, "backend/Dockerfile must include a healthcheck");
 
     const composeContent = fs.readFileSync(composePath, "utf8");
     assert.match(composeContent, /services:/, "docker-compose.yml must define services");
+    assert.match(composeContent, /^\s{2}frontend:/m, "docker-compose.yml must define frontend service");
+    assert.match(composeContent, /^\s{2}backend:/m, "docker-compose.yml must define backend service");
+    assert.match(composeContent, /^\s{2}postgres:/m, "docker-compose.yml must define postgres service");
+    assert.match(composeContent, /supportflow_postgres_data/, "docker-compose.yml must preserve supportflow_postgres_data volume");
 });
 
 test("CI/CD GitHub Actions workflow exists and contains required stages", () => {
@@ -177,8 +193,14 @@ test("CI/CD GitHub Actions workflow exists and contains required stages", () => 
     assert.match(workflowContent, /name:\s*SupportFlow CI\/CD Pipeline/, "Workflow must be named");
     assert.match(workflowContent, /feature\/\*\*/, "Must trigger on feature branches");
     assert.match(workflowContent, /pull_request:/, "Must trigger on pull requests");
-    assert.match(workflowContent, /deploy-pages:/, "Must have deployment stage");
-    assert.match(workflowContent, /docker-validation:/, "Must have Docker validation stage");
+    assert.match(workflowContent, /code-quality:/, "Must have Stage 1 code-quality job");
+    assert.match(workflowContent, /frontend-testing:/, "Must have Stage 2 frontend-testing job");
+    assert.match(workflowContent, /backend-testing:/, "Must have Stage 3 backend-testing job");
+    assert.match(workflowContent, /postgres-testing:/, "Must have Stage 4 postgres-testing job");
+    assert.match(workflowContent, /docker-validation:/, "Must have Stage 5 docker-validation job");
+    assert.match(workflowContent, /publish-images:/, "Must have Stage 6 publish-images job");
+    assert.match(workflowContent, /deploy-pages:/, "Must have GitHub Pages deployment stage");
+    assert.match(workflowContent, /deploy-oracle-linux:/, "Must have Stage 7 Oracle Linux deployment job");
 });
 
 test("index.html and app.js enforce authentication redirect to login.html", () => {
@@ -191,14 +213,19 @@ test("index.html and app.js enforce authentication redirect to login.html", () =
     assert.match(appJs, /window\.location\.replace\(['"]login\.html['"]\)/, "app.js must redirect to login.html if unauthenticated");
 });
 
-test("Nginx production configuration exists and contains gzip and security headers", () => {
-    const nginxPath = path.join(projectRoot, "nginx.conf");
-    assert.equal(fs.existsSync(nginxPath), true, "nginx.conf should exist");
+test("Nginx production configuration exists and contains gzip, reverse proxy, and security headers", () => {
+    for (const relPath of ["frontend/nginx.conf", "nginx.conf"]) {
+        const nginxPath = path.join(projectRoot, relPath);
+        assert.equal(fs.existsSync(nginxPath), true, `${relPath} should exist`);
 
-    const nginxContent = fs.readFileSync(nginxPath, "utf8");
-    assert.match(nginxContent, /gzip on;/, "Nginx must enable gzip compression");
-    assert.match(nginxContent, /X-Content-Type-Options/, "Nginx must set security headers");
-    assert.match(nginxContent, /location = \/healthz/, "Nginx must define /healthz endpoint");
+        const nginxContent = fs.readFileSync(nginxPath, "utf8");
+        assert.match(nginxContent, /gzip on;/, `${relPath} must enable gzip compression`);
+        assert.match(nginxContent, /X-Content-Type-Options/, `${relPath} must set security headers`);
+        assert.match(nginxContent, /location = \/healthz/, `${relPath} must define /healthz endpoint`);
+        assert.match(nginxContent, /location \/api\//, `${relPath} must proxy /api/ to backend`);
+        assert.match(nginxContent, /http:\/\/backend:5000/, `${relPath} must target backend:5000`);
+        assert.match(nginxContent, /no-store/, `${relPath} must disable caching for API/HTML responses`);
+    }
 });
 
 test("SupportFlow utilities provide security escaping and debounce", () => {

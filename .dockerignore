@@ -6,4 +6,6 @@ node_modules
 tests
 scripts
 *.md
-
+docker-compose*.yml
+nginx.conf
+frontend

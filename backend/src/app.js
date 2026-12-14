@@ -1,7 +1,9 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
 const config = require('./config/env');
+const postgres = require('./db/postgres');
 const { createMemoryStore } = require('./repositories/store');
 const { createPostgresStore } = require('./repositories/postgresStore');
 const createAuthRouter = require('./routes/authRoutes');
@@ -41,8 +43,30 @@ function createApp(options = {}) {
     res.status(200).json({ status: 'ok', service: 'supportflow-api', dbClient });
   });
 
-  app.get('/api/health', (req, res) => {
-    res.status(200).json({
+  app.get('/api/health', async (req, res) => {
+    if (dbClient === 'postgres' && !options.store) {
+      try {
+        const dbClientRef = options.postgres || postgres;
+        await dbClientRef.testConnection();
+        return res.status(200).json({
+          status: 'ok',
+          service: 'supportflow-api',
+          dbClient,
+          database: 'connected',
+          timestamp: new Date().toISOString()
+        });
+      } catch (err) {
+        return res.status(503).json({
+          status: 'error',
+          service: 'supportflow-api',
+          dbClient,
+          database: 'disconnected',
+          timestamp: new Date().toISOString()
+        });
+      }
+    }
+
+    return res.status(200).json({
       status: 'ok',
       service: 'supportflow-api',
       dbClient,
@@ -63,8 +87,10 @@ function createApp(options = {}) {
     });
   });
 
-  // Serve static frontend application
-  app.use(express.static(frontendDir, { index: 'index.html' }));
+  // Serve static frontend application when co-located (local npm start / dev)
+  if (fs.existsSync(frontendDir)) {
+    app.use(express.static(frontendDir, { index: 'index.html' }));
+  }
 
   // Global error handler (never expose internal DB/SQL details to clients)
   app.use((err, req, res, _next) => {

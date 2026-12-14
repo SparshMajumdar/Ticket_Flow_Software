@@ -305,13 +305,14 @@ Monitoring & Logging
 - [x] Basic SLA deadline calculation and overdue indicators.
 - [x] Operations Analytics & live status/priority volume breakdown.
 - [x] Slide-over notifications drawer with SLA breach warnings.
-- [ ] Backend REST API services (Node.js / Python) with JWT authentication.
-- [ ] Relational database schema migrations (PostgreSQL / MySQL / SQLite).
+- [x] Backend REST API services (Node.js / Express) with JWT authentication.
+- [x] Relational database schema and PostgreSQL 16 repository integration.
 
 ### Phase 2: DevOps Pipeline Integration
-- [x] Containerize services with `Dockerfile` and `docker-compose.yml`.
-- [x] Establish automated unit, integration, and asset reference tests.
-- [x] Create GitHub Actions CI/CD pipeline for automated lint, build, test, Docker verification, and continuous deployment.
+- [x] Refactor into a 3-container architecture (`frontend/Dockerfile`, `backend/Dockerfile`, `postgres:16-alpine`, `docker-compose.yml`).
+- [x] Establish automated unit, PostgreSQL integration, and asset reference tests.
+- [x] Create 7-stage GitHub Actions CI/CD pipeline for lint, frontend/backend/PostgreSQL testing, 3-container Docker validation, GHCR publishing, and Oracle Linux deployment.
+- [x] Implement independent image versioning and non-destructive rollback (`scripts/rollback.sh`).
 - [ ] Configure volume storage for persistent ticket attachments.
 
 ### Phase 3: Advanced Operations & Reporting
@@ -369,3 +370,77 @@ Then open:
 * **Customer Registration**: `http://localhost:8080/signup.html`
 * **Organization Staff Gateway**: `http://localhost:8080/staff-login.html`
 * **Main Application Shell**: `http://localhost:8080/index.html`
+
+---
+
+## 🐳 Three-Container Docker Architecture & Deployment
+
+SupportFlow runs as three decoupled containers connected over an internal bridge network (`supportflow_network`):
+
+| Service | Container | Image | Role | Public Port |
+| :--- | :--- | :--- | :--- | :--- |
+| `frontend` | `supportflow-frontend` | `ghcr.io/sparshmajumdar/supportflow-frontend:<tag>` | Nginx Alpine static server & `/api/*` reverse proxy | `${APP_PORT:-8081}:80` |
+| `backend` | `supportflow-backend` | `ghcr.io/sparshmajumdar/supportflow-backend:<tag>` | Node.js 20 Alpine Express REST API (non-root `node`) | Internal `:5000` only |
+| `postgres` | `supportflow-postgres` | `${POSTGRES_IMAGE:-postgres:16-alpine}` | PostgreSQL 16 database with `supportflow_postgres_data` volume | Internal `:5432` only |
+
+### 1. Environment Configuration
+Copy `.env.example` to `.env` (never commit `.env`):
+```bash
+cp .env.example .env
+```
+Key variables:
+- `APP_PORT`: Host port exposed by `frontend` (`8080` on Windows, `8081` on Oracle Linux).
+- `FRONTEND_VERSION` / `BACKEND_VERSION`: Image tags (`latest`, Git SHA, or semantic version such as `1.0.0`).
+- `POSTGRES_IMAGE`: Pinned PostgreSQL image (`postgres:16-alpine`).
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `JWT_SECRET`: Production credentials (never baked into images).
+
+### 2. Common Docker Compose Commands
+```bash
+# Build frontend and backend images locally
+docker compose build
+
+# Start all three services in detached mode
+docker compose up -d
+
+# Check container status and health checks
+docker compose ps
+
+# Follow container logs
+docker compose logs -f
+
+# Stop and remove containers while PRESERVING PostgreSQL data volume
+docker compose down
+```
+
+> [!WARNING]
+> Never run `docker compose down -v` in production or staging if you want to keep your PostgreSQL data—the `-v` flag deletes the `supportflow_postgres_data` volume.
+
+For local debugging with localhost access to backend (`127.0.0.1:5000`) and PostgreSQL (`127.0.0.1:5432`):
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+
+### 3. Deploying a Specific Image Version
+Set `FRONTEND_VERSION` and/or `BACKEND_VERSION` in `.env` (or inline) to deploy pinned versions independently without recreating PostgreSQL:
+```bash
+FRONTEND_VERSION=1.0.0 BACKEND_VERSION=1.0.0 docker compose pull frontend backend
+FRONTEND_VERSION=1.0.0 BACKEND_VERSION=1.0.0 docker compose up -d --no-build --no-deps frontend backend
+```
+
+### 4. Rolling Back Safely (Without Losing PostgreSQL Data)
+Use [scripts/rollback.sh](file:///c:/DevOps/Ticket_Flow_System/scripts/rollback.sh) to restore a previous frontend or backend GHCR tag independently while keeping `supportflow-postgres` and `supportflow_postgres_data` intact:
+```bash
+# Roll back only frontend
+./scripts/rollback.sh --frontend <previous-sha-or-semver>
+
+# Roll back only backend
+./scripts/rollback.sh --backend <previous-sha-or-semver>
+
+# Roll back both frontend and backend
+./scripts/rollback.sh --frontend 1.0.0 --backend 1.0.0
+```
+Or run the equivalent manual commands:
+```bash
+FRONTEND_VERSION=1.0.0 docker compose pull frontend
+FRONTEND_VERSION=1.0.0 docker compose up -d --no-deps --no-build frontend
+```
