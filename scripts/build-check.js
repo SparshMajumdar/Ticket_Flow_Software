@@ -28,9 +28,13 @@ const requiredFiles = [
     "backend/src/routes/notificationRoutes.js",
     "backend/db/schema.sql",
     "tests/postgres-integration.test.js",
+    "scripts/rollback.sh",
     ".env.example",
-    "Dockerfile",
+    "frontend/Dockerfile",
+    "frontend/nginx.conf",
+    "backend/Dockerfile",
     "docker-compose.yml",
+    "docker-compose.dev.yml",
     "nginx.conf",
     ".github/workflows/ci-cd.yml"
 ];

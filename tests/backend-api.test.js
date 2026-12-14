@@ -443,3 +443,47 @@ test("Stale JWT user validation, customer ticket closure rules, reset-password 4
   assert.equal(assignedCreate.data.assignedEmployee.id, "emp_0211");
   assert.ok(assignedCreate.data.history.some((h) => h.action === "ASSIGNED"));
 });
+
+test("/api/health verifies PostgreSQL connectivity when DB_CLIENT=postgres", async () => {
+  const healthyClient = createTestClient(
+    createApp({
+      dbClient: "postgres",
+      postgres: {
+        async query() {
+          return { rows: [] };
+        },
+        async withTransaction(fn) {
+          return fn({ async query() { return { rows: [], rowCount: 0 }; } });
+        },
+        async testConnection() {
+          return true;
+        }
+      }
+    })
+  );
+  const okHealth = await healthyClient.request("/api/health");
+  assert.equal(okHealth.status, 200);
+  assert.equal(okHealth.data.status, "ok");
+  assert.equal(okHealth.data.database, "connected");
+
+  const failingClient = createTestClient(
+    createApp({
+      dbClient: "postgres",
+      postgres: {
+        async query() {
+          return { rows: [] };
+        },
+        async withTransaction(fn) {
+          return fn({ async query() { return { rows: [], rowCount: 0 }; } });
+        },
+        async testConnection() {
+          throw new Error("connection refused");
+        }
+      }
+    })
+  );
+  const errHealth = await failingClient.request("/api/health");
+  assert.equal(errHealth.status, 503);
+  assert.equal(errHealth.data.status, "error");
+  assert.equal(errHealth.data.database, "disconnected");
+});
