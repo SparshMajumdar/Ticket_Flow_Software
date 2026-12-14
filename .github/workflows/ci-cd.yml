@@ -274,7 +274,7 @@ jobs:
           docker exec supportflow-postgres psql -U supportflow_ci -d supportflow_ci -tAc \
             "SELECT COUNT(*) FROM users WHERE email='ci-e2e@example.com';" | grep -qx "1"
           docker exec supportflow-postgres psql -U supportflow_ci -d supportflow_ci -tAc \
-            "SELECT COUNT(*) FROM tickets WHERE assigned_employee_id='emp_0211';" | grep -qx "1"
+            "SELECT COUNT(*) FROM tickets WHERE subject='CI 3-container ticket' AND assigned_employee_id='emp_0211';" | grep -qx "1"
 
 
   # =========================================================================
