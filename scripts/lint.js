@@ -43,6 +43,7 @@ const jsFiles = [
   'backend/src/server.js',
   'scripts/build-check.js',
   'scripts/lint.js',
+  'scripts/pipelinepilot-failure-fixture.js',
   'tests/project-test.js',
   'tests/backend-api.test.js',
   'tests/postgres-integration.test.js'
