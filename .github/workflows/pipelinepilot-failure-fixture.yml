@@ -1,0 +1,36 @@
+name: PipelinePilot Failure Fixture
+
+on:
+  workflow_dispatch:
+    inputs:
+      failure_type:
+        description: Select a controlled CI failure for PipelinePilot to inspect
+        required: true
+        type: choice
+        options:
+          - test
+          - dependency
+          - build
+          - lint
+          - unknown
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipelinepilot-fixture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reproduce-failure:
+    name: Reproduce ${{ inputs.failure_type }} failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Emit controlled failure
+        env:
+          FAILURE_TYPE: ${{ inputs.failure_type }}
+        run: node scripts/pipelinepilot-failure-fixture.js
