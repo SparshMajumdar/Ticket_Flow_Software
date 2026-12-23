@@ -371,6 +371,10 @@ Then open:
 * **Organization Staff Gateway**: `http://localhost:8080/staff-login.html`
 * **Main Application Shell**: `http://localhost:8080/index.html`
 
+### PipelinePilot AI failure fixture
+
+To create a repeatable failed GitHub Actions run without changing the normal CI pipeline, open **Actions → PipelinePilot Failure Fixture → Run workflow** and choose a failure type. The manually triggered workflow emits a bounded, synthetic diagnostic log and exits non-zero. It does not change application files, access secrets, or deploy anything. Use this fixture when connecting the repository to PipelinePilot AI.
+
 ---
 
 ## 🐳 Three-Container Docker Architecture & Deployment
