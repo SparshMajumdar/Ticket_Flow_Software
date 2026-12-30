@@ -7,7 +7,7 @@ services:
       dockerfile: Dockerfile
     container_name: supportflow-frontend
     ports:
-      - "${APP_PORT:-8081}:80"
+      - "${APP_PORT:-9000}:80"
     depends_on:
       backend:
         condition: service_healthy
