@@ -3,7 +3,7 @@
 services:
   frontend:
     ports:
-      - "${APP_PORT:-8080}:80"
+      - "${APP_PORT:-9000}:80"
 
   backend:
     environment:

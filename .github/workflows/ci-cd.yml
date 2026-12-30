@@ -504,7 +504,7 @@ jobs:
           set -a
           . ./.env
           set +a
-          PORT_TO_CHECK="${APP_PORT:-8081}"
+          PORT_TO_CHECK="${APP_PORT:-9000}"
           curl -fsS "http://127.0.0.1:${PORT_TO_CHECK}/healthz"
           curl -fsS "http://127.0.0.1:${PORT_TO_CHECK}/api/health" | grep -q '"database":"connected"'
 
