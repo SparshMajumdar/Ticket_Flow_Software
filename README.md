@@ -35,7 +35,7 @@
 SupportFlow provides a centralized platform for customer service operations:
 * **Customers** can easily raise tickets, track progress in real time, upload attachments, communicate through conversational threads, and confirm resolutions.
 * **Organization Staff & Admins** can dispatch, assign, prioritize, review internal notes, enforce Service Level Agreements (SLAs), and escalate overdue incidents.
-* **DevOps Focus**: The application is structured into decoupled modules to support modern engineering practices: feature branching, automated CI testing, Docker containerization, Jenkins pipelines, and deployment monitoring.
+* **DevOps Focus**: The application is structured into decoupled modules to support modern engineering practices: feature branching, automated CI testing, Docker containerization, Jenkins pipelines, and deployment monitoring. DDDoing this for Pipeline.
 
 ---
 
