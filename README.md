@@ -1,5 +1,7 @@
 # 🎫 SupportFlow — Customer Ticket Management System
 
+[![PipelinePilot CI](https://img.shields.io/badge/CI%2FCD-PipelinePilot%20Connected-004ac6?style=for-the-badge&logo=githubactions&logoColor=white)](file:///c:/DevOps/Ticket_Flow_System/.github/workflows/ci-cd.yml)
+
 [![System Status](https://img.shields.io/badge/Status-Active%20Development-004ac6?style=for-the-badge&logo=statuspage&logoColor=white)](file:///c:/DevOps/Ticket_Flow_System/README.md)
 [![DevOps Ready](https://img.shields.io/badge/DevOps-CI%2FCD%20%26%20Docker%20Ready-3e3fcc?style=for-the-badge&logo=docker&logoColor=white)](file:///c:/DevOps/Ticket_Flow_System/README.md)
 [![Design System](https://img.shields.io/badge/Design-SupportFlow%20Precision%20Enterprise-2563eb?style=for-the-badge)](file:///c:/DevOps/Ticket_Flow_System/supportflow_precision_enterprise/DESIGN.md)
